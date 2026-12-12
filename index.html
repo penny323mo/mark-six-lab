@@ -7,7 +7,7 @@
   <meta name="description" content="香港六合彩 3D 攪珠模擬器。觀察 49 粒球嘅碰撞同出珠，隨機選號或者自選六個號碼對獎。">
   <link rel="preconnect" href="https://open.spotify.com">
   <title>六合彩攪珠模擬器 · Mark Six Lab</title>
-  <link rel="stylesheet" href="./assets/app-ITMOSELH.css">
+  <link rel="stylesheet" href="./assets/app-2CAPLA5L.css">
 </head>
 <body>
   <header class="masthead">
@@ -28,6 +28,7 @@
           <button type="button" data-look="night" aria-pressed="true"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14a9.5 9.5 0 0 1-11-11 9.5 9.5 0 1 0 11 11Z"/><path d="M17 3v6m-3-3h6"/></svg>夜景</button>
           <button type="button" data-look="studio" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>原景</button>
         </div>
+        <button id="open-settings" aria-label="設定及實驗室"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></svg><span>設定</span></button>
         <button id="open-rules" type="button" aria-label="玩法與規則"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6c-3-2-7-2-10-1v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14"/></svg><span>玩法與規則</span></button>
       </nav>
     </div>
@@ -49,6 +50,12 @@
               <button type="button" id="explore" aria-haspopup="dialog" aria-controls="studio-dialog" aria-expanded="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5"/></svg><span>入現場</span></button>
             </div>
           </div>
+          <div class="camera-memory" id="camera-memory" hidden>
+            <button type="button" id="face" title="原地望返攪珠機" aria-label="原地望返攪珠機"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/></svg></button>
+            <button type="button" id="save-camera" title="收藏目前鏡位" aria-label="收藏目前鏡位"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 21V4h14v17l-7-5Z M9 10h6m-3-3v6"/></svg></button>
+            <button type="button" id="recall-camera" title="返回收藏鏡位" aria-label="返回收藏鏡位"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h5l2-3h4l2 3h5v13H3Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+          </div>
+          <span id="camera-toast" role="status" hidden></span>
           <div class="navigation-tools" id="navigation-tools" role="group" aria-label="現場導航" hidden>
             <div class="navigation-mode" role="group" aria-label="移動方式">
               <button type="button" data-navigation="walk" aria-pressed="true">自由行</button>
@@ -65,6 +72,7 @@
               <span><small>最新出珠</small><strong id="current-caption"></strong></span>
             </div>
             <div class="view-switch" role="group" aria-label="鏡頭角度">
+              <button type="button" data-view="director" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4Z"/></svg>導播</button>
               <button type="button" data-view="front" aria-pressed="true"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><circle cx="12" cy="12" r="4"/></svg>正面</button>
               <button type="button" data-view="side" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 11-4 7 4v11l-11 3-7-4Zm0 0 7 4 11-4m-11 4v10"/></svg>斜角</button>
               <button type="button" data-view="overhead" aria-pressed="false"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>俯視</button>
@@ -73,6 +81,16 @@
           </div>
         </div>
         <div class="draw-deck">
+          <div class="replay-bar" id="replay-bar" hidden>
+            <div><strong id="replay-title"></strong><button id="exit-replay" type="button">結束重播</button></div>
+            <input type="range" id="seek" aria-label="重播進度" min="0" step="1">
+            <div class="replay-transport">
+              <button type="button" id="previous-frame" aria-label="上一格">|◀</button>
+              <button type="button" id="play-replay">暫停</button>
+              <button type="button" id="next-frame" aria-label="下一格">▶|</button>
+              <select id="speed" aria-label="重播速度"><option value=".25">¼×</option><option value=".5" selected>½×</option><option value="1">1×</option></select>
+            </div>
+          </div>
           <div class="draw-controls" role="group" aria-label="攪珠控制">
             <button type="button" class="button primary" id="draw"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4.5a1 1 0 0 1 1.5-.9L20 11a1 1 0 0 1 0 2L7.5 20.4a1 1 0 0 1-1.5-.9Z"/></svg><span id="draw-label">開始攪珠</span></button>
             <button type="button" class="button secondary" id="quick"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 10-12h-8Z"/></svg><span id="quick-label">快抽</span></button>
@@ -83,6 +101,7 @@
               <div class="panel-header">
                 <h2 id="results-title"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7.6" r="5"/><circle cx="6.8" cy="16.3" r="5"/><circle cx="17.2" cy="16.3" r="5"/></svg>開獎結果</h2>
                 <span class="progress" id="result-count">0 / 7</span>
+                <button class="text-button" type="button" id="replay" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7m-2-7V5m0 6h6m1-3v8l6-4Z"/></svg>重播</button>
                 <button class="text-button" type="button" id="sort-order" hidden><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3v17l-4-4M11 5h11M11 11h8M11 17h5"/></svg><span>出珠次序</span></button>
               </div>
               <p class="result-note" id="result-note">49 粒號碼球已放入機頂珠架。</p>
@@ -103,6 +122,8 @@
             <span id="music-hint" role="status" hidden>撳播放器 ▶ 開聲</span>
             <a href="https://music.apple.com/hk/album/inkpot/298129966?i=298130088" target="_blank" rel="noopener noreferrer">Apple Music ↗</a>
           </div>
+          <label class="voice-line"><input type="checkbox" id="speak" checked>廣東話報號 <button id="test-voice" type="button">試聽</button></label>
+          <span id="voice-message" role="status"></span>
           <div id="theme-player" class="theme-player">
             <div id="theme-mount"></div>
           </div>
@@ -115,6 +136,7 @@
           <div class="panel-header">
             <h2 id="selection-title"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 1 0 0 4v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 1 0 0-4Z"/><path d="M15 4v3m0 4v2m0 4v3m-9-5 5-6"/></svg>我的選號</h2>
             <span id="pick-count" class="progress" aria-live="polite">0 / 6</span>
+            <button class="text-button" type="button" id="more-tickets">＋ 多注</button>
             <button class="text-button" type="button" id="clear-pick"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>清除</button>
           </div>
           <div class="number-grid" id="number-grid" role="group" aria-label="01 至 49 號球"></div>
@@ -122,15 +144,17 @@
             <div class="selection-balls" id="selection-balls" role="group" aria-label="我選擇嘅號碼"></div>
             <button class="button secondary" type="button" id="auto-pick"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6h3c6 0 7 12 13 12h4m-3-3 3 3-3 3M2 18h3c2 0 3-1 4.5-3M14 8c1-1 2-2 4-2h4m-3-3 3 3-3 3"/></svg>隨機選號</button>
           </div>
+          <button type="button" id="entries-summary" hidden></button>
           <p class="match-note" id="match-note" aria-live="polite">揀 6 個號碼，開獎後即時對獎。</p>
         </section>
 
         <section class="panel history" aria-labelledby="history-title">
           <div class="panel-header">
             <h2 id="history-title"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7m-2-7V5m0 6h6M12 7v5l4 2"/></svg>最近紀錄</h2>
-            <span class="history-count" id="history-count"></span>
+            <span class="history-count" id="history-count"></span><button class="text-button" id="experiments">實驗室</button>
           </div>
           <p class="history-empty" id="history-empty"><svg aria-hidden="true" viewBox="0 0 92 56"><path d="M8 28h12m52 5h12M13 35h9m45-14h12M20 15h5"/><g transform="rotate(-10 46 28)"><rect x="26" y="9" width="40" height="36" rx="5"/><path d="M26 21h40M35 14h10m7 0h5"/><circle cx="36" cy="33" r="3"/><circle cx="46" cy="33" r="3"/><circle cx="56" cy="33" r="3"/></g></svg>完成攪珠後，結果會顯示喺呢度。</p>
+          <div class="split" id="history-switch" hidden><button id="normal-rows" aria-pressed="true">正常攪珠</button><button id="lab-rows" aria-pressed="false">實驗紀錄</button></div>
           <ol id="history-list" class="history-list" aria-label="最近完成嘅模擬攪珠"></ol>
         </section>
       </aside>
@@ -142,20 +166,84 @@
     </footer>
   </main>
 
+  <dialog class="modal settings" id="settings" aria-labelledby="settings-title">
+    <div class="modal-header"><h2 id="settings-title">畫面與聲音</h2><button class="close" type="button" data-close aria-label="關閉">×</button></div>
+    <fieldset>
+      <legend>渲染畫質</legend>
+      <div class="split" id="quality">
+        <button data-quality="auto">自動</button><button data-quality="smooth">流暢</button>
+        <button data-quality="hd">高清</button><button data-quality="2d">2D</button>
+      </div>
+      <p id="quality-label" role="status"></p>
+    </fieldset>
+    <fieldset>
+      <legend>現場混音</legend>
+      <label class="range">機械聲<input id="fx-volume" type="range" min="0" max="100" value="70"><output>70%</output></label>
+      <label class="range">廣東話<input id="voice-volume" type="range" min="0" max="100" value="85"><output>85%</output></label>
+      <label class="check"><input type="checkbox" id="duck" checked>報號期間暫停配樂</label>
+      <p>音符掣可以開關配樂同報號。Spotify 音量由裝置控制。</p>
+    </fieldset>
+    <button class="button secondary wide" id="lab-link">攪珠實驗室　↗</button>
+    <p>重現珠架排位，調校機臂、摩擦力同開閘時間。</p>
+  </dialog>
+
+  <dialog class="modal" id="lab" aria-labelledby="lab-title">
+    <div class="modal-header"><h2 id="lab-title">攪珠實驗室</h2><button class="close" type="button" data-close aria-label="關閉">×</button></div>
+    <p id="lab-source"></p>
+    <form id="lab-form">
+      <label class="form-field">物理種子<input type="number" min="0" max="4294967295" step="1" required id="seed"></label>
+      <label class="form-field">上珠排列<select id="layout"><option value="original">沿用原本排位</option><option value="ordered">順號示範</option><option value="shuffle">重新洗牌</option></select></label>
+      <fieldset id="calibration">
+        <legend>機械參數</legend>
+        <label class="range">機臂轉速<input id="motor" type="range" min=".85" max="1.15" step=".01"><output></output></label>
+        <label class="range">延遲開閘<input id="delay" type="range" min="0" max="10" step=".5"><output></output></label>
+        <label class="range">球面摩擦<input id="friction" type="range" min=".12" max=".32" step=".01"><output></output></label>
+        <label class="range">碰撞回彈<input id="restitution" type="range" min=".5" max=".75" step=".01"><output></output></label>
+      </fieldset>
+      <p>只套用一次，結果另存實驗紀錄。同一版本、排位、種子同參數可喺同一裝置重現球路。撳重置返回正常模式。</p>
+      <div class="modal-actions"><button type="button" id="lab-reset">還原參數</button><button class="button primary" id="lab-go" type="submit">套用並上珠</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="tickets" aria-labelledby="tickets-title">
+    <div class="modal-header"><h2 id="tickets-title">多注選號</h2><button class="close" type="button" data-close aria-label="關閉">×</button></div>
+    <p>額外組合會連同主畫面嘅單式一齊對獎。</p>
+    <div class="split" id="entry-types">
+      <button data-kind="single">單式</button><button data-kind="multi">複式</button><button data-kind="banker">膽拖</button>
+    </div>
+    <div class="split" id="bank-types" hidden><button data-part="bank">揀膽</button><button data-part="pool">揀配腳</button></div>
+    <div class="number-grid" id="extra-grid" role="group" aria-label="額外選號"></div>
+    <p id="entry-note" role="status"></p>
+    <div class="modal-actions"><button id="empty-entry">清除</button><button id="random-entry">隨機揀</button><button class="button primary" id="add-entry">加入組合</button></div>
+    <div id="saved-entries"></div>
+    <button id="finish-entries" class="button secondary wide" data-close>完成</button>
+  </dialog>
+
+  <dialog class="modal" id="detail" aria-labelledby="detail-title">
+    <div class="modal-header"><h2 id="detail-title">開獎詳情</h2><button class="close" type="button" data-close aria-label="關閉">×</button></div>
+    <p id="timestamp"></p>
+    <div id="record-strip" class="result-strip"></div>
+    <p id="raw-order"></p>
+    <div id="record-tickets"></div>
+    <div class="modal-actions"><button id="rerun" type="button">按呢輪做實驗</button><button class="button primary" type="button" id="save-image">下載結果圖</button></div>
+    <p id="image-status" role="status">圖片只顯示模擬結果，唔會包括個人選號。</p>
+  </dialog>
+
   <dialog class="modal rules-modal" id="rules-dialog" aria-labelledby="rules-title">
     <form method="dialog">
       <div class="modal-header">
-        <div><h2 id="rules-title">玩法與規則</h2><p>香港六合彩 · 單式選號</p></div>
+        <div><h2 id="rules-title">玩法與規則</h2><p>香港六合彩 · 單式、複式同膽拖</p></div>
         <button class="close" value="cancel" aria-label="關閉規則" type="submit" autofocus>×</button>
       </div>
       <p>喺 01 至 49 號入面揀 6 個唔同號碼。每輪抽出 7 粒球，首 6 粒係攪出號碼，第 7 粒係特別號碼。</p>
+      <p>多注可以另加單式、揀七個或以上號碼做複式，或者揀一至五個膽，再揀配腳組成六個號碼。每一注膽拖都會包括所有膽。<a href="https://special.hkjc.com/e-win/zh-HK/betting-info/marksix/types-of-entry/" target="_blank" rel="noopener noreferrer">注項種類 ↗</a></p>
       <table class="prize-table">
         <thead><tr><th scope="col">獎級</th><th scope="col">命中攪出號碼</th><th scope="col">命中特別號碼</th></tr></thead>
         <tbody id="prizes"></tbody>
       </table>
       <h3>攪珠機點運作？</h3>
       <p>參照香港第五代 Halogen III 攪珠機。五列號碼球由機頂落入透明球腔，兩支反向機臂撥動啲波。球碰撞、滾動，跌入中央集球口先會升上機頂。頭六粒入左軌，特別號碼入右軌。</p>
-      <p>重力、碰撞同摩擦以固定步長模擬。機臂轉速、回彈同升降時間係估算值。<a href="https://www.smartplay.com/lottery-products/lottery-draw-machines/halogen" target="_blank" rel="noopener noreferrer">廠方機械規格 ↗</a> · <a href="https://www.hk01.com/社會新聞/60346876/" target="_blank" rel="noopener noreferrer">香港首播畫面 ↗</a></p>
+      <p>正常模式用瀏覽器嘅安全隨機數洗牌上珠，每粒波由上珠到出軌保留原來嘅號碼。重力、碰撞同摩擦以固定步長模擬。機臂轉速、回彈同升降時間係估算值。<a href="https://www.smartplay.com/lottery-products/lottery-draw-machines/halogen" target="_blank" rel="noopener noreferrer">廠方機械規格 ↗</a> · <a href="https://www.hk01.com/社會新聞/60346876/" target="_blank" rel="noopener noreferrer">香港首播畫面 ↗</a></p>
       <div class="modal-actions rules-actions">
         <a href="https://www.hkjc.com/chinese/betting/betting_rule.htm" target="_blank" rel="noopener noreferrer">查閱馬會獎券規例 <span aria-hidden="true">↗</span></a>
         <button class="button secondary" type="submit" value="close">關閉</button>
@@ -163,6 +251,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="./assets/app-FDCY52O2.js"></script>
+  <script type="module" src="./assets/app-K6ANJQKN.js"></script>
 </body>
 </html>
