@@ -43,7 +43,8 @@ export class MachineSound {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.10;
     const level = context.createGain();
-    level.gain.value = 0.70;
+    this.master = level.gain;
+    this.master.value = 0.70;
     limiter.connect(level).connect(context.destination);
 
     this.hum = context.createGain();

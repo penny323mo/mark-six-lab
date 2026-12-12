@@ -4,6 +4,7 @@ import { FEED_SHELF_Y, FEED_TOP_Y, railPosition } from './physics.js';
 import { walkingCamera } from './walk.js';
 
 const directions = {
+  director: new Vector3(0.012,0.09,1).normalize(),
   front: new Vector3(0, 0.075, 1).normalize(),
   side: new Vector3(0.63, 0.26, 0.78).normalize(),
   overhead: new Vector3(0.042, 0.762, 0.646).normalize(),
@@ -12,6 +13,24 @@ const directions = {
 const motionKeys = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown','ArrowRight','KeyQ','KeyE']);
 
 export function shotFraming(machine, view, justSelected = false) {
+  if (view === 'director') {
+    if (machine.state === 'idle' || machine.accelerated) return shotFraming(machine,'front');
+    if (machine.inFeed > 0) {
+      const t = MathUtils.smoothstep(machine.time,0.18,0.82);
+      return {target:{x:0,y:3.22 - t*2.85,z:-0.52 + t*0.52},distance:5.45 + t*6.2,across:0.235};
+    }
+    if (machine.release) {
+      const p = machine.carriedPosition;
+      const rail = machine.release.phase === 'rail';
+      return {target:{x:p.x*(rail ? 0.94 : 0),y:p.y*(rail ? 0.90 : 0.53),z:0},
+        distance:rail ? 3.65 : 6.85, across:0.34, fov:39};
+    }
+    if (machine.drawn.length && machine.time - machine.parkedAt < 0.23) {
+      return {target:railPosition(machine.drawn.length-1), distance:3.75, fov:39, across:0.34};
+    }
+    if (machine.state==='complete') return shotFraming(machine,'front');
+    return {target:{x:0,y:-0.2,z:0},distance:7.6,across:0.33,fov:38};
+  }
   if (view === 'overhead') {
     // The idle rack is taller than the globe. Use a wider lens below the lighting grid.
     return machine.inFeed > 0
@@ -134,7 +153,8 @@ export function studioCamera(canvas) {
     const firstFrame = !framed;
     if (!manual) {
       const pose = shotFraming(machine, preset, now - selectedAt < 1300);
-      const blend = framed ? 1 - Math.exp(-(preset === 'close' ? 5.4 : 7.5) * elapsed) : 1;
+      const rate = preset === 'director' && machine.release ? 13 : preset === 'close' ? 5.4 : 7.5;
+      const blend = framed ? 1 - Math.exp(-rate * elapsed) : 1;
       lens = pose.fov ?? 34.6;
       across = pose.across ?? 0.285;
       target.lerp(pose.target, blend);
@@ -194,7 +214,26 @@ export function studioCamera(canvas) {
     }
   }
 
+  function restore(pose) {
+    const xyz = p => Array.isArray(p) && p.length === 3 && p.every(x => Number.isFinite(x) && Math.abs(x)<40);
+    if (!xyz(pose?.eye) || !xyz(pose.target)) return;
+    stopMoving();
+    camera.position.fromArray(pose.eye);
+    target.fromArray(pose.target);
+    offset.copy(camera.position).sub(target);
+    if (offset.lengthSq()<0.001) target.z -= 1;
+    camera.lookAt(target);
+    lens = Number.isFinite(pose.lens) ? MathUtils.clamp(pose.lens,25,75) : 56;
+    across = 0.32;
+    manual = true;
+    if (orbit) { orbit.target.copy(target); orbit.update(); }
+    walking.sync();
+    canvas.dispatchEvent(new Event('studio-navigate',{bubbles:true}));
+  }
   return {
+    snapshot: () => ({eye:camera.position.toArray(), target:target.toArray(), lens}),
+    restore,
+    faceMachine() { restore({eye:camera.position.toArray(), target:[0,0.3,0], lens:56}); },
     camera, target, offset, update, setExplore, setNavigationMode,
     setStick: walking.setStick,
     setView(view) {

@@ -11,9 +11,10 @@ export function backgroundTheme(container, toggle, hint) {
   let cancelPending = false;
   let replaySent = false;
   let lastPosition = 0;
+  let ducked = false;
 
   function start() {
-    if (!ready || !toggle.checked || !needsStart || document.hidden) return;
+    if (ducked || !ready || !toggle.checked || !needsStart || document.hidden) return;
     requested = true;
     player.resume();
   }
@@ -27,6 +28,11 @@ export function backgroundTheme(container, toggle, hint) {
     // Other players reset to zero on completion after their last progress update.
     const ended = position >= duration ||
       (isPaused && position === 0 && playing && lastPosition >= duration - 1250);
+    if (ducked) {
+      if (!isPaused) player.pause();
+      if (ended) replaySent = true;
+      return;
+    }
     if (toggle.checked && ended) {
       if (!replaySent) {
         replaySent = true;
@@ -55,6 +61,7 @@ export function backgroundTheme(container, toggle, hint) {
 
   toggle.addEventListener('change', () => {
     hint.hidden = !(toggle.checked && !ready && container.querySelector('iframe'));
+    ducked = false;
     needsStart = toggle.checked;
     cancelPending = !toggle.checked && requested;
     requested = replaySent = false;
@@ -103,4 +110,20 @@ export function backgroundTheme(container, toggle, hint) {
   script.async = true;
   script.onerror = nativePlayer;
   document.head.append(script);
+
+  // Spotify Embed has no gain control. Only pause a stream we know was playing.
+  return {
+    duck(active) {
+      if (active && !ducked && ready && playing && toggle.checked) {
+        ducked = true;
+        player.pause();
+      } else if (!active && ducked) {
+        ducked = false;
+        playing = false;
+        needsStart = toggle.checked;
+        if (replaySent && toggle.checked && !document.hidden) player.play();
+        else start();
+      }
+    }
+  };
 }

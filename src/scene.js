@@ -36,8 +36,8 @@ function ballTexture(number) {
 }
 
 // Project the ink onto each face along its normal so a head-on disk stays circular on the sphere.
-function numberedBallGeometry() {
-  const geometry = new THREE.BoxGeometry(2, 2, 2, 16, 16, 16);
+function numberedBallGeometry(segments = 16) {
+  const geometry = new THREE.BoxGeometry(2, 2, 2, segments, segments, segments);
   const { position, normal, uv } = geometry.attributes;
   const direction = new THREE.Vector3();
   for (let i = 0; i < position.count; i++) {
@@ -517,6 +517,23 @@ function makeThreeScene(host) {
   }
 
   const navigation = studioCamera(renderer.domElement);
+  const lightGeometry = numberedBallGeometry(7);
+  const lightMaterials = new Map();
+  for (const mesh of ballMeshes.values()) {
+    mesh.userData.finish = mesh.material;
+    lightMaterials.set(mesh, new THREE.MeshStandardMaterial({map:mesh.material.map,roughness:0.47}));
+  }
+  let profile = 'auto', lite = false;
+  function setLightweight(enabled) {
+    if (lite === enabled) return;
+    lite = enabled;
+    renderer.shadowMap.enabled = !lite;
+    for (const mesh of ballMeshes.values()) {
+      mesh.geometry = lite ? lightGeometry : ballGeometry;
+      mesh.material = lite ? lightMaterials.get(mesh) : mesh.userData.finish;
+    }
+    needsDraw = true;
+  }
   let quality = 1;
   let look;
   let lastInteractionFrame = 0;
@@ -532,6 +549,7 @@ function makeThreeScene(host) {
   const previousEye = new THREE.Vector3();
   const previousGaze = new THREE.Quaternion();
   function resize() {
+    if (!host.contains(renderer.domElement)) return;
     const width = host.clientWidth;
     const height = host.clientHeight;
     if (!width || !height) return;
@@ -547,6 +565,7 @@ function makeThreeScene(host) {
   }
 
   function adaptResolution(machine) {
+    if (profile !== "auto") return;
     const now = performance.now();
     let next = quality;
     if (machine.state !== 'running' && now - lastCameraMotion > 500) {
@@ -558,10 +577,14 @@ function makeThreeScene(host) {
       lastInteractionFrame = now;
       slowFrames = interval > 85 ? slowFrames + 1 : 0;
       quickFrames = interval > 0 && interval < 25 ? quickFrames + 1 : 0;
-      if (slowFrames >= 2) {
+      if (slowFrames >= 3 && !lite) {
+        setLightweight(true);
+        slowFrames = 0;
+      } else if (slowFrames >= 3) {
         next = Math.max(closeup ? 0.72 : 0.50, quality - 0.20);
         slowFrames = 0;
       } else if (quickFrames > 90) {
+        if (quality >= 1) setLightweight(false);
         next = Math.min(1, quality + 0.1);
         quickFrames = 0;
       }
@@ -572,7 +595,7 @@ function makeThreeScene(host) {
   host.replaceChildren(renderer.domElement);
   new ResizeObserver(() => {
     resize();
-    if (needsDraw && previousMachine) {
+    if (host.contains(renderer.domElement) && needsDraw && previousMachine) {
       frameSigns(navigation.camera);
       renderer.render(scene, navigation.camera);
       needsDraw = false;
@@ -581,7 +604,21 @@ function makeThreeScene(host) {
   resize();
 
   return {
-    mode: '3d',
+    mode: '3d', canvas:renderer.domElement, navigation,
+    resize,
+    restoreLighting() {
+      scene.environment.dispose();
+      scene.environment = studioEnvironment(renderer);
+      needsDraw = true;
+    },
+    setQuality(value) {
+      profile = value;
+      slowFrames = quickFrames = lastInteractionFrame = 0;
+      setLightweight(profile === 'smooth');
+      quality = profile === 'smooth' ? 0.72 : 1;
+      needsDraw = true;
+      resize();
+    },
     setLook(next) {
       if (next === look) return;
       look = next;
@@ -594,7 +631,7 @@ function makeThreeScene(host) {
       scene.environmentIntensity = classic ? 0.97 : 1.07;
       needsDraw = true;
     },
-    setView(view) { closeup = view === 'close'; navigation.setView(view); },
+    setView(view) { closeup = view === 'close' || view === 'director'; navigation.setView(view); },
     setExplore: navigation.setExplore,
     setNavigationMode: navigation.setNavigationMode,
     setStick: navigation.setStick,
@@ -655,6 +692,7 @@ function makeCanvasScene(host) {
 
   function resize() {
     const ratio = Math.min(window.devicePixelRatio || 1, 1.65);
+    if (!host.contains(canvas)) return;
     canvas.width = host.clientWidth * ratio;
     canvas.height = host.clientHeight * ratio;
     if (canvas.height) navigation.resize(canvas.width, canvas.height);
@@ -664,8 +702,9 @@ function makeCanvasScene(host) {
   resize();
 
   return {
-    mode: '2d',
+    mode: '2d', canvas, navigation, resize,
     setLook(look) {
+      if (wall && studio === (look === 'studio')) return;
       studio = look === 'studio';
       wall = cyclorama(studio);
     },
@@ -873,36 +912,57 @@ function makeCanvasScene(host) {
   };
 }
 
-export function createMachineScene(host) {
-  try {
-    const view = makeThreeScene(host);
-    const canvas = host.querySelector('canvas');
-    canvas.addEventListener('webglcontextlost', event => {
-      event.preventDefault();
-      if (host.contains(canvas)) {
-        const exploring = Boolean(host.closest('dialog:modal'));
-        view.setExplore(false);
-        const fallback = makeCanvasScene(host);
-        const preset = document.querySelector('[data-view][aria-pressed="true"]')?.dataset.view ?? 'front';
-        fallback.setView(preset);
-        fallback.setNavigationMode(document.querySelector('[data-navigation][aria-pressed="true"]')?.dataset.navigation ?? 'walk');
-        fallback.setExplore(exploring);
-        view.mode = fallback.mode;
-        view.setLook = fallback.setLook;
-        fallback.setLook(document.documentElement.dataset.look);
-        view.setView = fallback.setView;
-        view.setExplore = fallback.setExplore;
-        view.setNavigationMode = fallback.setNavigationMode;
-        view.setStick = fallback.setStick;
-        view.render = fallback.render;
-        host.dataset.renderer = fallback.mode;
-      }
-    }, { once: true });
-    host.dataset.renderer = view.mode;
-    return view;
-  } catch {
-    const fallback = makeCanvasScene(host);
-    host.dataset.renderer = fallback.mode;
-    return fallback;
+// Keep at most one canvas of each type. Switching never restarts the draw.
+export function createMachineScene(host, quality = 'auto') {
+  let gpu, flat, active, look, lost = false, attempted = false;
+  let preset = 'front', exploring = false, movement = 'walk';
+  function select(next) {
+    quality = next;
+    if (quality !== '2d' && !attempted) {
+      attempted = true;
+      try {
+        gpu = makeThreeScene(host);
+        gpu.canvas.addEventListener('webglcontextlost', event => {
+          event.preventDefault();
+          lost = true;
+          select(quality);
+        });
+        gpu.canvas.addEventListener('webglcontextrestored', () => {
+          lost = false;
+          // PMREM is a render target, so its contents need rebuilding after context loss.
+          gpu.restoreLighting();
+          select(quality);
+        });
+      } catch { gpu = null; }
+    }
+    const renderer = quality !== '2d' && gpu && !lost ? gpu : (flat ??= makeCanvasScene(host));
+    if (renderer !== active) {
+      const pose = exploring && active?.navigation.snapshot();
+      active?.setExplore(false);
+      active = renderer;
+      host.replaceChildren(active.canvas);
+      active.resize();
+      if (look) active.setLook(look);
+      active.setView(preset);
+      active.setNavigationMode(movement);
+      active.setExplore(exploring);
+      if (pose) active.navigation.restore(pose);
+      host.dataset.renderer = active.mode;
+    }
+    active.setQuality?.(quality);
   }
+  select(quality);
+  return {
+    get mode() { return active.mode; },
+    setQuality: select,
+    setLook(next) { look = next; active.setLook(next); },
+    setView(next) { preset = next; active.setView(next); },
+    setExplore(value) { exploring = value; active.setExplore(value); },
+    setNavigationMode(mode) { movement = mode; active.setNavigationMode(mode); },
+    setStick(x,y) { active.setStick(x,y); },
+    snapshot() { return active.navigation.snapshot(); },
+    restore(pose) { active.navigation.restore(pose); },
+    faceMachine() { active.navigation.faceMachine(); },
+    render(machine) { active.render(machine); },
+  };
 }

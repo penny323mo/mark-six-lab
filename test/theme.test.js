@@ -12,7 +12,7 @@ function setup(t, enabled = true) {
   const hint = { hidden: true };
   const calls = [];
   const events = new Map();
-  backgroundTheme({ firstElementChild: {}, querySelector: () => null }, toggle, hint);
+  const theme = backgroundTheme({ firstElementChild: {}, querySelector: () => null }, toggle, hint);
   window.onSpotifyIframeApiReady({ createController(_mount, _options, connect) {
     connect({
       addListener: (name, listener) => events.set(name, listener),
@@ -21,7 +21,7 @@ function setup(t, enabled = true) {
   } });
   events.get('ready')();
   return {
-    calls, hint,
+    calls, hint, theme,
     progress(position, { paused = false, duration = 29713, buffering = false } = {}) {
       events.get('playback_update')({ data: { isPaused: paused, isBuffering: buffering, position, duration } });
     },
@@ -98,4 +98,24 @@ test('returns to an interrupted stream when the tab becomes visible again', t =>
   document.hidden = false;
   document.dispatchEvent(new Event('visibilitychange'));
   assert.deepEqual(calls, ['resume', 'resume']);
+});
+
+test('voice interrupts only active music and respects turning it off during a call', t => {
+  const {theme, calls, enable, progress} = setup(t);
+  progress(1200);
+  theme.duck(true);
+  progress(1210,{paused:true});
+  theme.duck(false);
+  assert.deepEqual(calls,['resume','pause','resume']);
+  progress(1430);
+  progress(1560,{paused:true});
+  theme.duck(true);
+  theme.duck(false);
+  assert.equal(calls.length,3);
+  progress(1800);
+  theme.duck(true);
+  enable(false);
+  theme.duck(false);
+  assert.equal(calls.at(-1),'pause');
+  assert.equal(calls.filter(c=>c==='resume').length,2);
 });

@@ -6,13 +6,17 @@
   "scripts": {
     "dev": "node scripts/build.js --serve",
     "build": "node scripts/build.js",
-    "test": "node --test"
+    "test": "node --test",
+    "smoke": "node scripts/smoke.js",
+    "verify": "npm test && npm run build && npm run smoke",
+    "distribution": "node scripts/distribution.js"
   },
   "dependencies": {
     "@fontsource-variable/space-grotesk": "5.3.0",
     "three": "0.183.2"
   },
   "devDependencies": {
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0"
   }
 }

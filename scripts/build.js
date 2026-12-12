@@ -51,7 +51,7 @@ const options = {
   target: 'es2022',
   entryNames: 'assets/[name]-[hash]',
   assetNames: 'assets/[name]-[hash]',
-  loader: { '.woff2': 'file' },
+  loader: { '.mp3': 'file', '.woff2': 'file' },
   metafile: true,
   minify: !serve,
   legalComments: 'eof',

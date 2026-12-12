@@ -1,6 +1,11 @@
 import './style.css';
 import './responsive.css';
-import { DrawMachine, TIME_STEP } from './physics.js';
+import './tools.css';
+import { setupRound, ReplayTape, validEntry } from './round.js';
+import { ticketEditor, laboratory, totals, showDetail } from './panels.js';
+import { replayPlayer } from './replay.js';
+import { announcer } from './announcer.js';
+import { TIME_STEP } from './physics.js';
 import { createMachineScene } from './scene.js';
 import { MachineSound } from './sound.js';
 import { backgroundTheme } from './theme.js';
@@ -39,16 +44,24 @@ function loadSettings() {
 const settings = loadSettings();
 const musicToggle = element('music-follow');
 musicToggle.checked = (settings.backgroundMusic ?? settings.followMusic) !== false;
-backgroundTheme(element('theme-player'), musicToggle, element('music-hint'));
-const view = createMachineScene(viewHost);
+const theme = backgroundTheme(element('theme-player'), musicToggle, element('music-hint'));
+let profile = ['smooth','hd','2d'].includes(settings.quality) ? settings.quality : 'auto';
+const view = createMachineScene(viewHost,profile);
+const entriesIn = value => Array.isArray(value) ? value.filter(validEntry) : [];
+let extraTickets = entriesIn(settings.tickets);
+const allEntries = () => selection.length === 6 ? [{bank:[],pool:selection},...extraTickets] : extraTickets;
+let originalTickets = [];
+let labRows = false;
 let selection = validNumbers(settings.selection, MAIN_COUNT) ? settings.selection : [];
-function readHistory(data) {
-  return Array.isArray(data.history)
-    ? data.history.filter(row => row && Number.isFinite(row.time)
+function readHistory(data, key='history') {
+  return Array.isArray(data[key])
+    ? data[key].filter(row => row && Number.isFinite(row.time)
       && Math.abs(row.time) <= 8.64e15 && validNumbers(row.numbers, DRAW_COUNT)).slice(0, historyLimit)
+      .map(row=>({...row,entries:row.entries ? entriesIn(row.entries) : null}))
     : [];
 }
 let history = readHistory(settings);
+let experiments = readHistory(settings,'experiments');
 
 let effects;
 let soundEnabled = settings.soundEnabled !== false;
@@ -78,7 +91,22 @@ for (const button of document.querySelectorAll('button[data-look]')) {
   });
 }
 
-let machine = new DrawMachine();
+let {machine,recipe,experimental} = setupRound();
+let tape = new ReplayTape();
+let beforePlayback;
+const player = replayPlayer(()=>{
+  speaker.stop();
+  beforePlayback=lastPreset;
+  switchView('close');
+  element('machine-state').lastElementChild.textContent='慢鏡重播';
+  element('current-ball').hidden=true;
+},()=>{
+  switchView(beforePlayback);
+  stateShown='';
+  renderState();
+  element('current-ball').hidden=false;
+});
+element('replay').onclick=()=>player.open(tape,machine.drawn[0]);
 let fast = false;
 let accumulator = 0;
 let lastFrame = performance.now();
@@ -109,11 +137,24 @@ function renderResults() {
     extra: index === MAIN_COUNT,
     placeholder: index === MAIN_COUNT ? '特' : String(index + 1),
   }));
+  const rewatch = machine.state==='complete' && tape.cues.length===DRAW_COUNT && tape.cues.at(-1).end!=null;
+  element('replay').hidden = !rewatch;
+  if (rewatch) balls.forEach((ball,i)=>{
+    const n = numbers[i];
+    const button=document.createElement('button');
+    button.type='button';
+    button.className=ball.className;
+    button.textContent=ball.textContent;
+    button.title='重播 '+formatNumber(n)+' 號';
+    button.setAttribute('aria-label',(i===MAIN_COUNT?'特別號碼 ':'')+formatNumber(n)+' 號，重播球路');
+    button.onclick=()=>player.open(tape,n);
+    balls[i]=button;
+  });
   resultBalls.replaceChildren(...balls);
   if (machine.state === 'running' && numbers.length) balls[numbers.length - 1].classList.add('arrival');
   element('result-count').textContent = `${machine.drawn.length} / ${DRAW_COUNT}`;
   const latest = machine.drawn.at(-1);
-  element('current-ball').hidden = latest === undefined;
+  element('current-ball').hidden = latest === undefined || player.active;
   if (latest !== undefined) {
     const extra = machine.drawn.length === DRAW_COUNT;
     styleBall(element('current-number'), latest, { extra });
@@ -133,7 +174,12 @@ function renderMatch() {
   const match = matchEntry(selection, machine.drawn);
   const note = element('match-note');
   const isTrial = machine.state === 'complete' && selection.join() !== roundEntry.join();
-  const hits = machine.drawn.filter(number => selection.includes(number));
+  const ticketTrial = machine.state==='complete' && JSON.stringify(originalTickets)!==JSON.stringify(extraTickets);
+  const entries = allEntries();
+  const hits = machine.drawn.filter(n => entries.some(e=>e.bank.includes(n) || e.pool.includes(n)));
+  const summary=element('entries-summary');
+  summary.hidden=!extraTickets.length;
+  summary.textContent=extraTickets.length ? (ticketTrial || isTrial ? '試算 · ' : '')+'合共 '+totals(entries,machine.drawn)+'　›' : '';
   note.dataset.matched = String(Boolean(match?.prize));
   for (const group of [resultBalls, selectionBalls]) {
     for (const ball of group.children) {
@@ -144,11 +190,12 @@ function renderMatch() {
     const extra = match.extra ? ' · 中特別號碼' : '';
     note.textContent = (isTrial ? '試算 · ' : '') + `${match.prize ?? '未中獎'} · 中 ${match.main} 個攪出號碼${extra}`;
   } else if (selection.length === MAIN_COUNT) {
-    note.textContent = hits.length ? `暫時中咗 ${hits.length} 個號碼。` : '已揀 6 個號碼，等候開獎。';
+    const count = machine.drawn.filter(n => selection.includes(n)).length;
+    note.textContent = count ? `暫時中咗 ${count} 個號碼。` : '已揀 6 個號碼，等候開獎。';
   } else if (selection.length) {
     note.textContent = `仲差 ${MAIN_COUNT - selection.length} 個號碼，揀齊或清除就可以攪珠。`;
   } else {
-    note.textContent = '揀 6 個號碼，開獎後即時對獎。';
+    note.textContent = extraTickets.length ? '額外組合已儲存，可以直接攪珠。' : '揀 6 個號碼，開獎後即時對獎。';
   }
 }
 
@@ -167,6 +214,8 @@ function updateControls() {
   element('pick-count').textContent = `${selection.length} / ${MAIN_COUNT}`;
   element('clear-pick').disabled = running || selection.length === 0;
   element('auto-pick').disabled = running;
+  element('more-tickets').disabled = running;
+  element('entries-summary').disabled = running;
 }
 function renderSelection() {
   selectionBalls.replaceChildren(...Array.from({ length: MAIN_COUNT }, (_, index) => numberBall(selection[index])));
@@ -175,24 +224,34 @@ function renderSelection() {
 }
 
 function renderHistory() {
-  element('history-empty').hidden = history.length > 0;
-  element('history-count').textContent = history.length ? `最近 ${history.length} 輪` : '';
-  const rows = history.map(record => {
+  if (!experiments.length) labRows=false;
+  element('history-switch').hidden=!experiments.length;
+  element('normal-rows').setAttribute('aria-pressed', String(!labRows));
+  element('lab-rows').setAttribute('aria-pressed', String(labRows));
+  const records=labRows ? experiments : history;
+  element('history-empty').hidden = records.length > 0;
+  element('history-count').textContent = records.length ? records.length+' 輪' : '';
+  const rows = records.map(record => {
     const row = document.createElement('li');
     row.className = 'history-row';
+    const inspect = document.createElement('button');
+    inspect.type='button';
+    inspect.title='開獎詳情及下載結果圖';
+    inspect.onclick=()=>showDetail(record,labRows,numberBall,r=>openLab(r,'從紀錄載入',machine.state==='running'));
     const time = document.createElement('time');
     time.dateTime = new Date(record.time).toISOString();
     time.textContent = clockFormat.format(record.time);
-    const balls = document.createElement('div');
+    const balls = document.createElement('span');
     balls.className = 'history-balls';
-    resultOrder(record.numbers).forEach((number, index) => {
-      balls.append(numberBall(number, { extra: index === MAIN_COUNT }));
-    });
-    row.append(time, balls);
+    resultOrder(record.numbers).forEach((number,index)=>balls.append(numberBall(number,{extra:index===MAIN_COUNT})));
+    inspect.append(time,balls);
+    row.append(inspect);
     return row;
   });
   historyList.replaceChildren(...rows);
 }
+element('normal-rows').onclick=()=>{labRows=false;renderHistory();};
+element('lab-rows').onclick=()=>{labRows=true;renderHistory();};
 
 const displayStates = {
   idle: ['已上珠', '49 粒號碼球已放入機頂珠架。'],
@@ -219,7 +278,7 @@ function renderState() {
   const state = element('machine-state');
   state.dataset.state = mode === 'fast' ? 'running' : mode;
   const [label, note] = displayStates[mode];
-  state.lastElementChild.textContent = label;
+  state.lastElementChild.textContent = (experimental ? '實驗 · ' : '') + label;
   element('result-note').textContent = note;
   element('quick-label').textContent = running && !fast ? '加速完成' : '快抽';
   updateControls();
@@ -227,16 +286,24 @@ function renderState() {
 
 function closeRound() {
   const latest = loadSettings();
-  const saved = Array.isArray(latest.history) ? readHistory(latest) : history;
-  history = [{ time: Date.now(), numbers: [...machine.drawn] }, ...saved].slice(0, historyLimit);
-  persist({history});
+  const key=experimental?'experiments':'history';
+  const saved = Array.isArray(latest[key]) ? readHistory(latest,key) : (experimental?experiments:history);
+  const records=[{time:Date.now(),numbers:[...machine.drawn],entries:allEntries(),recipe},...saved].slice(0,historyLimit);
+  if (experimental) experiments=records;
+  else history=records;
+  labRows=experimental;
+  persist({[key]:records});
   renderHistory();
   const main = resultOrder(machine.drawn).slice(0, MAIN_COUNT).map(formatNumber).join('、');
   element('announcement').textContent = `開獎完成。攪出號碼 ${main}。特別號碼 ${formatNumber(machine.drawn[MAIN_COUNT])}。`;
 }
 
-function resetMachine() {
-  machine = new DrawMachine();
+function resetMachine(config) {
+  player.close();
+  speaker.stop();
+  ({machine, recipe, experimental} = setupRound(config));
+  tape = new ReplayTape();
+  stateShown = '';
   showOriginal = false;
   effects?.silence(machine);
   accumulator = 0;
@@ -250,6 +317,7 @@ function resetMachine() {
 
 function startDraw(accelerate) {
   if (soundEnabled) enableEffects();
+  if (element('speak').checked) speaker.preload();
   if (machine.state === 'running') {
     if (accelerate) fast = true;
   } else {
@@ -258,12 +326,21 @@ function startDraw(accelerate) {
     accumulator = 0;
     lastFrame = performance.now();
     roundEntry = [...selection];
+    originalTickets = [...extraTickets];
     machine.start();
+    tape.capture(machine);
   }
+  machine.accelerated=fast;
   renderState();
 }
 
 function frame(now) {
+  if (player.active) {
+    lastFrame = now;
+    view.render(player.frame(now));
+    window.requestAnimationFrame(frame);
+    return;
+  }
   const active = machine.state === 'running';
   const showDrop = machine.inFeed > 0 && (!fast || !reducedMotion.matches);
   const speed = active && fast && !showDrop ? 22 : 1;
@@ -276,6 +353,7 @@ function frame(now) {
   let peak = 0;
   while (accumulator >= TIME_STEP) {
     released = machine.advance();
+    if (active) tape.capture(machine);
     peak = Math.max(peak, machine.impact);
     accumulator -= TIME_STEP;
     if (released !== undefined) {
@@ -294,6 +372,11 @@ function frame(now) {
     const remaining = String(machine.balls.length);
     if (element('remaining').textContent !== remaining) element('remaining').textContent = remaining;
     if (changed) {
+      if (element('speak').checked) {
+        const ns=machine.drawn;
+        if (machine.state==='complete') speaker.say(fast ? [50,...resultOrder(ns).slice(0,6),0,ns[6]] : [0,ns[6]],voiceLevel());
+        else if (!fast) speaker.say([ns.at(-1)],voiceLevel());
+      }
       renderResults();
       if (machine.state === 'complete') {
         closeRound();
@@ -336,6 +419,7 @@ element('clear-pick').addEventListener('click', () => setTicket([]));
 window.addEventListener('storage', event => {
   if (event.key !== storageKey) return;
   history = readHistory(loadSettings());
+  experiments = readHistory(loadSettings(),'experiments');
   renderHistory();
 });
 
@@ -359,6 +443,7 @@ function enableEffects() {
   if (!Audio) return;
   try {
     effects ??= new MachineSound(new Audio());
+    effects.master.value=element('fx-volume').valueAsNumber/100;
     if (effects.context.state !== 'running') effects.context.resume().catch(() => {});
   } catch {
     soundEnabled = false;
@@ -371,7 +456,6 @@ soundButton.addEventListener('click', () => {
   soundEnabled = !soundEnabled;
   effects?.silence(machine);
   if (soundEnabled) enableEffects();
-  else effects?.context.suspend().catch(() => {});
   soundLabel();
   persist({soundEnabled});
 });
@@ -402,7 +486,8 @@ document.addEventListener('keydown', event => {
 document.addEventListener('visibilitychange', () => {
   lastFrame = performance.now();
   accumulator = 0;
-  if (!effects || !soundEnabled) return;
+  if (document.hidden) speaker.stop();
+  if (!effects) return;
   effects.silence(machine);
   if (document.hidden) effects.context.suspend().catch(() => {});
   else effects.context.resume().catch(() => {});
@@ -411,7 +496,10 @@ document.addEventListener('visibilitychange', () => {
 const stick = element('walk-stick');
 const releaseStick = bindWalkStick(stick, (x, y) => view.setStick(x, y));
 const viewButtons = [...document.querySelectorAll('[data-view]')];
-let lastPreset = 'front';
+let lastPreset = reducedMotion.matches ? 'front' : 'director';
+function switchView(name) {
+  viewButtons.find(b=>b.dataset.view===name)?.click();
+}
 for (const button of viewButtons) {
   button.addEventListener('click', () => {
     releaseStick();
@@ -478,6 +566,7 @@ function enterStudio() {
   navigationMode(navMode);
   setConsole(false);
   navTools.hidden = false;
+  element('camera-memory').hidden=false;
   exploreButton.lastElementChild.textContent = '離開現場';
   exploreButton.setAttribute('aria-expanded', 'true');
   help.hidden = false;
@@ -493,6 +582,8 @@ async function leaveStudio() {
   releaseStick();
   clearTimeout(helpTimer);
   navTools.hidden = true;
+  element('camera-memory').hidden=true;
+  element('camera-toast').hidden=true;
   stick.hidden = true;
   studioDialog.close();
   studioDialog.removeAttribute('aria-describedby');
@@ -515,7 +606,90 @@ studioDialog.addEventListener('cancel', event => {
 
 drawButton.addEventListener('click', () => startDraw(false));
 quickButton.addEventListener('click', () => startDraw(true));
-element('reset').addEventListener('click', resetMachine);
+element('reset').addEventListener('click', () => resetMachine());
+
+for (const btn of document.querySelectorAll('[data-close]')) btn.onclick=()=>btn.closest('dialog').close();
+const openLab=laboratory(config=>{
+  resetMachine(config);
+  element('studio-panel').scrollIntoView({block:'nearest'});
+});
+function lab() {
+  openLab(recipe, machine.state==='idle'?'使用目前珠架':'沿用呢輪參數', machine.state==='running');
+}
+element('experiments').onclick=lab;
+element('lab-link').onclick=()=>{element('settings').close();lab();};
+ticketEditor(()=>extraTickets, tickets=>{
+  extraTickets=tickets;
+  persist({tickets});
+  renderMatch();
+},()=>machine.drawn);
+
+function qualityStatus() {
+  for(const b of element('quality').children) b.setAttribute('aria-pressed',String(profile===b.dataset.quality));
+  element('quality-label').textContent=view.mode==='2d' && profile!=='2d'
+    ? 'WebGL 暫時不可用，已改用 2D。'
+    : ({auto:'按畫面速度調整陰影、球面細節同解像度。',smooth:'簡化球面同反光，關閉動態陰影。',hd:'保留高解像度、反光同動態陰影。','2d':'使用輕量平面畫面，保留相同物理計算。'})[profile];
+}
+element('open-settings').onclick=()=>{qualityStatus();element('settings').showModal();};
+for (const b of element('quality').children) b.onclick=()=>{
+  profile=b.dataset.quality;
+  view.setQuality(profile);
+  persist({quality:profile});
+  drawUntil=performance.now()+1000;
+  qualityStatus();
+};
+
+const voiceLevel=()=>element('voice-volume').valueAsNumber/100;
+const speaker=announcer({
+  duck:active=>theme.duck(active && element('duck').checked),
+},()=>{
+  enableEffects();
+  return effects?.context;
+},()=>{element('voice-message').textContent='廣東話錄音載入失敗，請再試。';});
+for (const id of ['fx-volume','voice-volume']) {
+  const input=element(id);
+  if (Number.isFinite(settings[id])) input.value=settings[id];
+  input.nextElementSibling.value=input.value+'%';
+  input.oninput=()=>{
+    input.nextElementSibling.value=input.value+'%';
+    if (effects) effects.master.value=element('fx-volume').valueAsNumber/100;
+    speaker.setLevel(voiceLevel());
+  };
+  input.onchange=()=>persist({[id]:input.valueAsNumber});
+}
+for (const id of ['speak','duck']) {
+  const check=element(id);
+  check.checked=settings[id]!==false;
+  check.onchange=()=>{
+    persist({[id]:check.checked});
+    if (!check.checked) speaker.stop();
+  };
+}
+element('test-voice').onclick=()=>{
+  element('voice-message').textContent=voiceLevel()?'':'請喺設定調高廣東話音量。';
+  enableEffects();
+  speaker.say([0,18],voiceLevel());
+};
+
+let favorite=settings.camera;
+let toastTimer;
+function toast(message) {
+  clearTimeout(toastTimer);
+  const tip=element('camera-toast');
+  tip.textContent=message;
+  tip.hidden=false;
+  toastTimer=setTimeout(()=>{tip.hidden=true;},1600);
+}
+element('recall-camera').disabled=!favorite;
+element('face').onclick=()=>{ releaseStick(); view.faceMachine(); toast('已望返攪珠機'); };
+element('save-camera').onclick=()=>{
+  favorite=view.snapshot();
+  persist({camera:favorite});
+  element('recall-camera').disabled=false;
+  toast('已收藏目前鏡位');
+};
+element('recall-camera').onclick=()=>{ releaseStick();view.restore(favorite);toast('已返回收藏鏡位'); };
+switchView(lastPreset);
 
 renderResults();
 renderSelection();

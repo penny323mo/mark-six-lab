@@ -37,7 +37,7 @@ test('sorts only the six main numbers of a completed draw and preserves the raw 
 });
 
 test('all 49 balls stay on the shelf until release and drop continuously through five guides before mixing', () => {
-  const machine = new DrawMachine(undefined, 1.05);
+  const machine = new DrawMachine(BALL_NUMBERS, 1.05);
   const initial = machine.balls.map(b => [b.x,b.y,b.z]);
   for (let i = 0; i < 600; i++) machine.advance();
   assert.equal(machine.inFeed, 49);

@@ -1,4 +1,4 @@
-import { BALL_COUNT, BALL_NUMBERS, DRAW_COUNT, MAIN_COUNT } from './rules.js';
+import { BALL_COUNT, DRAW_COUNT, MAIN_COUNT, shuffledNumbers } from './rules.js';
 
 export const TIME_STEP = 1 / 120;
 // Scene dimensions are scaled so a 50 mm diameter ball spans 0.25 units.
@@ -96,7 +96,7 @@ function spinFromContact(ball, nx, ny, nz, jx, jy, jz) {
 }
 
 // Equal masses, a normal impulse and a small positional correction for overlap.
-export function collideBalls(left, right) {
+export function collideBalls(left, right, restitution = ballRestitution, friction = 0.22) {
   const dx = right.x - left.x;
   const dy = right.y - left.y;
   const dz = right.z - left.z;
@@ -120,8 +120,8 @@ export function collideBalls(left, right) {
     + (right.vz - left.vz) * nz;
   if (normalSpeed >= 0) return;
   left.impact = Math.max(left.impact ?? 0, -normalSpeed);
-  const restitution = normalSpeed < -0.6 ? ballRestitution : 0;
-  const impulse = -(1 + restitution) * normalSpeed / 2;
+  const bounce = normalSpeed < -0.6 ? restitution : 0;
+  const impulse = -(1 + bounce) * normalSpeed / 2;
   left.vx -= impulse * nx;
   left.vy -= impulse * ny;
   left.vz -= impulse * nz;
@@ -137,7 +137,7 @@ export function collideBalls(left, right) {
   const tz = right.vz - left.vz - (normalSpeed + 2 * impulse) * nz - BALL_RADIUS * (wx * ny - wy * nx);
   const slip = Math.hypot(tx, ty, tz);
   if (slip < 1e-9) return;
-  const grip = Math.min(1 / 7, 0.22 * impulse / slip);
+  const grip = Math.min(1 / 7, friction * impulse / slip);
   const jx = -grip * tx;
   const jy = -grip * ty;
   const jz = -grip * tz;
@@ -284,16 +284,41 @@ function contactGuide(ball) {
   else surfaceContact(ball, radial ? ball.x / radial : 1, 0, radial ? ball.z / radial : 0, sideDepth, 0.32);
 }
 
+// Treat the motor-driven ball as a moving, prescribed boundary, including the
+// first tick on which the sensor latches. Resolve the pinch below the sleeve
+// sideways once there is no longer room above the rising ball.
+function contactCarried(ball, center, speed) {
+  const dx = ball.x - center.x, dy = ball.y - center.y, dz = ball.z - center.z;
+  const d2 = dx*dx + dy*dy + dz*dz;
+  if (d2 >= minimumDistance ** 2) return;
+  const d = Math.sqrt(d2);
+  const gap = minimumDistance + 1e-8;
+  if (dy > 0 && center.y + minimumDistance >= GUIDE_BASE - BALL_RADIUS
+      && ball.y <= GUIDE_BASE && Math.hypot(ball.x, ball.z) < GUIDE_RADIUS + BALL_RADIUS) {
+    const radial = Math.hypot(dx,dz);
+    const depth = Math.sqrt(gap * gap - dy * dy) - radial;
+    surfaceContact(ball, radial ? dx / radial : 1, 0, radial ? dz / radial : 0, depth, 0.18, 0.10,
+      speed.x, speed.y, speed.z);
+  } else {
+    surfaceContact(ball, d ? dx/d : 1, d ? dy/d : 0, d ? dz/d : 0, gap-d, 0.32, 0.12,
+      speed.x, speed.y, speed.z);
+  }
+}
+
 function randomMotorPhase() {
   return crypto.getRandomValues(new Uint32Array(1))[0] / 0x100000000 * fullTurn;
 }
 
 export class DrawMachine {
-  constructor(labels = BALL_NUMBERS, phase = randomMotorPhase()) {
+  constructor(labels = shuffledNumbers(), phase = randomMotorPhase(), tuning = {}) {
+    this.mixDelay = tuning.delay ?? 0;
+    this.rack = [...labels];
+    this.restitution = tuning.restitution ?? ballRestitution;
+    this.friction = tuning.friction ?? 0.22;
     this.random = roundRandom(phase);
     this.balls = loadRack(labels, this.random);
     this.inFeed = this.balls.length;
-    this.motorSpeeds = motorSpeeds.map(speed => speed * (0.90 + 0.20 * this.random()));
+    this.motorSpeeds = motorSpeeds.map(speed => speed * (0.90 + 0.20 * this.random()) * (tuning.motor ?? 1));
     this.angles = [phase, Math.PI + phase * 0.63];
     this.time = 0;
     this.power = 0;
@@ -320,6 +345,7 @@ export class DrawMachine {
   advance() {
     this.impact = 0;
     if (this.state === 'idle' || (this.state === 'complete' && this.time - this.parkedAt >= 2.4)) return;
+    const before = this.release?.phase === 'lift' ? this.carriedPosition : null;
     this.time += TIME_STEP;
     if (this.time < feedOpenTime) return;
     const running = this.state === 'running';
@@ -343,19 +369,26 @@ export class DrawMachine {
       if (ball.feedLane !== null && ball.y + BALL_RADIUS <= FEED_MOUTH_Y) {
         ball.feedLane = null;
         this.inFeed--;
-        if (this.inFeed === 0) this.nextGate = this.time + launchTime + this.random() * 1.6;
+        if (this.inFeed === 0) this.nextGate = this.time + launchTime + this.random() * 1.6 + this.mixDelay;
       }
     }
 
     let captured;
+    const center = before ? this.carriedPosition : null;
+    const velocity = center && {
+      x:(center.x - before.x) / TIME_STEP,
+      y:(center.y - before.y) / TIME_STEP,
+      z:(center.z - before.z) / TIME_STEP,
+    };
     for (let iteration = 0; iteration < 3; iteration += 1) {
       for (let i = 0; i < this.balls.length; i += 1) {
         const ball = this.balls[i];
-        for (let j = i + 1; j < this.balls.length; j += 1) collideBalls(ball, this.balls[j]);
+        for (let j = i + 1; j < this.balls.length; j += 1) collideBalls(ball, this.balls[j], this.restitution, this.friction);
         contactPaddle(ball, paddles[0], drive[0]);
         contactPaddle(ball, paddles[1], drive[1]);
         contactGuide(ball);
-        if (this.release) contactLift(ball, this.liftY, this.liftSpeed);
+        if (this.release) contactLift(ball, center ? center.y - BALL_RADIUS : this.liftY,
+          center ? velocity.y : this.liftSpeed);
       }
       for (const ball of this.balls) {
         if (ball.feedLane !== null) {
@@ -370,12 +403,17 @@ export class DrawMachine {
           this.gateOpen = false;
           break;
         }
+        if (center) contactCarried(ball, center, velocity);
       }
       if (captured) break;
     }
     for (const ball of this.balls) this.impact = Math.max(this.impact, ball.impact);
     if (captured) {
       this.balls.splice(this.balls.indexOf(captured), 1);
+      // Stop the sensor overshoot at the cup before computing the lift.
+      captured.y = POCKET_Y;
+      const stopped = {x:0,y:0,z:0};
+      for (const other of this.balls) contactCarried(other, captured, stopped);
       this.release = { ball: captured, startedAt: this.time, angle: 0, omega: 0.42, phase: 'lift' };
     }
     if (this.release) {
@@ -402,13 +440,13 @@ export class DrawMachine {
       - 0.22 * release.omega) * TIME_STEP;
     release.angle += release.omega * TIME_STEP;
     if (release.angle < railStop(this.drawn.length)) return;
+    this.parkedAt = this.time;
     this.drawn.push(release.ball.number);
     this.release = null;
     this.liftY = bottom;
     this.nextGate = this.time + parkTime + 0.40 * this.random();
     if (this.drawn.length === DRAW_COUNT) {
       this.state = 'complete';
-      this.parkedAt = this.time;
     }
     return release.ball.number;
   }
@@ -418,6 +456,8 @@ export class DrawMachine {
     if (this.release.phase === 'rail') return railPosition(this.drawn.length, this.release.angle);
     const ball = this.release.ball;
     const t = smooth((this.time - this.release.startedAt) / LIFT_TIME);
-    return { x: ball.x * (1 - t), y: ball.y + (TRACK_RADIUS - ball.y) * t, z: ball.z * (1 - t) };
+    const y = POCKET_Y + (TRACK_RADIUS - POCKET_Y) * t;
+    const offset = 1 - smooth((y - POCKET_Y) / (GUIDE_BASE - BALL_RADIUS - POCKET_Y));
+    return { x: ball.x * offset, y, z: ball.z * offset };
   }
 }

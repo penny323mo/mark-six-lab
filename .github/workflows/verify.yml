@@ -1,0 +1,29 @@
+name: Verify simulator
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 19 * * 1'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run verify
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+      - name: Sample 512 new rounds
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: npm run distribution
