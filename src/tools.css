@@ -106,6 +106,12 @@ summary {cursor:pointer;color:#bbd4fd}
   #tickets,.modal {padding:16px}
   #tickets .number-grid {gap:6px}
 }
+@media(max-width:415px) {
+  .look-switch .icon {display:none}
+}
+@media(max-width:340px) {
+  .brand h1 {font-size:14px;letter-spacing:.02em}
+}
 @media(max-width:380px) {
   #open-rules,#open-settings {width:24px}
   .brand .emblem {width:30px}

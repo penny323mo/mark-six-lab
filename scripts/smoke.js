@@ -54,6 +54,17 @@ try {
   console.log('Reduced motion, normal speed, voice, quick finish, sorting and replay passed');
 
   const phone=await open({isMobile:true,hasTouch:true,viewport:{width:390,height:844}});
+  for (const width of [320,360,375,381,390,400,414,416,430,441,700,701,768,820]) {
+    await phone.setViewportSize({width,height:844});
+    const singleLine=await phone.evaluate(()=>{
+      const title=document.querySelector('.brand h1');
+      const menu=document.querySelector('nav').getBoundingClientRect();
+      return title.offsetHeight<=parseFloat(getComputedStyle(title).lineHeight)+1 &&
+        title.getBoundingClientRect().right<=menu.left && menu.right<=innerWidth;
+    });
+    assert.ok(singleLine,'Header must fit at '+width+'px');
+  }
+  await phone.setViewportSize({width:390,height:844});
   await phone.tap('#explore');
   await phone.tap('#studio-console');
   for (const [width,height] of [[568,320],[320,568],[844,390],[390,844]]) {
