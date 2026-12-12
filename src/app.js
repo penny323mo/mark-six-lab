@@ -350,11 +350,11 @@ function frame(now) {
   const cutoff = performance.now() + Math.min(32, Math.max(10, elapsed * 180));
   let changed = false;
   let released;
-  let peak = 0;
+  const mix = active && soundEnabled && effects?.context.state === 'running';
   while (accumulator >= TIME_STEP) {
     released = machine.advance();
     if (active) tape.capture(machine);
-    peak = Math.max(peak, machine.impact);
+    if (mix) effects.collect(machine);
     accumulator -= TIME_STEP;
     if (released !== undefined) {
       changed = true;
@@ -366,7 +366,7 @@ function frame(now) {
     }
     if (speed > 1 && performance.now() > cutoff) break;
   }
-  if (active && soundEnabled && effects?.context.state === 'running') effects.update(machine, peak, speed > 1);
+  if (mix) effects.update(machine, speed > 1);
 
   if (active) {
     const remaining = String(machine.balls.length);

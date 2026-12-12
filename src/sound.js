@@ -1,155 +1,215 @@
-import { BALL_COUNT } from './rules.js';
+import { TIME_STEP } from './physics.js';
 
-// Each short, damped contact adds to the rolling sound of the whole bowl.
-function makeRattle(context) {
-  const rate = context.sampleRate;
-  const buffer = context.createBuffer(1, Math.ceil(rate * 2.3), rate);
-  const samples = buffer.getChannelData(0);
-  const tail = Math.ceil(rate * 0.035);
-  for (let start = 0; start < samples.length - tail;) {
-    const frequency = 340 + Math.random() ** 1.4 * 940;
-    const overtone = 1650 + 1450 * Math.random();
-    const amplitude = 0.18 + Math.random() * 0.54;
-    const decay = 0.004 + Math.random() * 0.005;
-    for (let i = 0; i < tail; i++) {
-      const t = i / rate;
-      const envelope = Math.min(1, t * 1600) * Math.exp(-t / decay);
-      samples[start + i] += amplitude * envelope * (Math.sin(2 * Math.PI * frequency * t)
-        + 0.40 * Math.exp(-t * 125) * Math.sin(2 * Math.PI * overtone * t));
+// Render short contact sounds once. All balls share a material, so stronger
+// impacts change the transient and the number of contacts, never their pitch.
+const rate = 24000;
+const random = (low, high) => low + Math.random() * (high - low);
+const pick = bank => bank[Math.floor(Math.random() * bank.length)];
+
+// Damped resonances of a hollow shell, its plastic surface and the enclosure.
+// Each row specifies centre (Hz), relative resonance, level and decay in ms.
+const shell = [
+  [320, 5, .65, 16], [510, 8, 1.2, 15], [665, 8, 1.05, 10], [852, 8, .55, 7],
+  [1370, 11, .68, 5], [1880, 11, .78, 4], [2390, 16, .87, 3.5],
+  [3650, 16, .69, 1.8], [4950, 14, .52, 1.3],
+];
+const housing = [
+  [205, 3, .65, 24], [320, 4, .68, 21], [510, 6, .88, 18],
+  [688, 5, .67, 15], [1180, 8, .34, 10], [2220, 10, .21, 4],
+];
+const mechanism = [
+  [226, 4, .59, 25], [436, 6, .94, 17], [635, 9, .75, 13], [960, 9, .6, 8],
+  [1810, 12, .47, 5], [3310, 12, .64, 3], [5350, 10, .42, 2],
+];
+
+function texture(ctx, bands, duration, sustained = false) {
+  const buffer = ctx.createBuffer(1, Math.ceil(duration * rate), rate);
+  const out = buffer.getChannelData(0);
+  for (const [hz, q, weight, tail] of bands) {
+    const w = 2 * Math.PI * hz * random(.93, 1.07) / rate;
+    // Drive and slide use filtered friction noise. Hard contacts use a
+    // short impulse and a narrower resonance for each material.
+    const alpha = Math.sin(w) / ((sustained ? 2 : 7.5) * q);
+    const a = 2 * Math.cos(w) / (1 + alpha);
+    const b = (1 - alpha) / (1 + alpha);
+    const decay = sustained ? 1 : Math.exp(-1000 / (rate * tail * random(.85, 1.15)));
+    let level = weight * (sustained ? Math.sqrt(alpha) : 1) * random(.85, 1.15);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < out.length; i++) {
+      const x = !sustained && i === 0 ? 1 : random(-1, 1) * (sustained ? 1 : .001);
+      const y = x - x2 + a * y1 - b * y2;
+      out[i] += level * y;
+      x2 = x1; x1 = x; y2 = y1; y1 = y;
+      level *= decay;
     }
-    start += Math.ceil(rate * (0.006 + 0.029 * Math.random()));
   }
+  // Short reflections from the globe and the studio, with no feedback loop.
+  if (!sustained) {
+    const dry = out.slice();
+    for (const [ms,gain] of [[3,.26],[7,-.25],[13,.19],[22,.15],[34,-.12],[50,.105],[65,-.063]]) {
+      const delay = Math.round(rate * (ms + random(-1, 1)) / 1000);
+      for (let i = delay; i < out.length; i++) out[i] += dry[i-delay] * gain;
+    }
+  }
+  let peak = 0;
+  for (let i = 0; i < out.length; i++) {
+    const t = i / out.length;
+    out[i] *= sustained ? Math.sin(Math.PI * t) : Math.min(1, i/7, (1-t)*6);
+    peak = Math.max(peak, Math.abs(out[i]));
+  }
+  for (let i = 0; i < out.length; i++) out[i] /= peak || 1;
   return buffer;
 }
 
-function movingContacts(balls) {
-  let energy = 0;
-  for (const ball of balls) {
-    if (ball.feedLane !== null) continue;
-    const speedSquared = ball.vx ** 2 + ball.vy ** 2 + ball.vz ** 2;
-    energy += Math.min(16, speedSquared) * Math.min(2.5, ball.impact);
+function soundBank(ctx) {
+  const bank = (n, bands, seconds, sustained) =>
+    Array.from({length:n}, () => texture(ctx, bands, seconds, sustained));
+  const tap = bank(16, shell, .11);
+  // Bake adjacent contacts into small groups. The initial 49-ball drop
+  // would otherwise need hundreds of short-lived source nodes per second.
+  function group(count) {
+    const buffer = ctx.createBuffer(1, Math.ceil(.18 * rate), rate);
+    const out = buffer.getChannelData(0);
+    for (let j = 0; j < count; j++) {
+      const hit = pick(tap).getChannelData(0);
+      const offset = j === 0 ? 0 : Math.floor(random(.002, .066) * rate);
+      const level = j === 0 ? 1.2 : random(.28, .81);
+      for (let i = 0; i < hit.length; i++) out[offset+i] += hit[i] * level;
+    }
+    return buffer;
   }
-  return Math.min(1.35, Math.sqrt(energy / BALL_COUNT));
+  return {
+    tap,
+    tumble: Array.from({length:18}, () => group(3)),
+    drop: Array.from({length:10}, () => group(9)),
+    knock: bank(8, housing, .16),
+    latch: bank(5, mechanism, .14),
+    drive: bank(4, [[143,1.8,.39],[310,2.8,.49],[480,4.6,.8],[645,4.5,.77],[920,2.4,.33]], .42, true),
+    slide: bank(3, [[270,1.1,.5],[670,1.6,.7],[1320,1,.57],[3480,1.3,.24]], .29, true),
+  };
 }
 
 export class MachineSound {
   constructor(context) {
     this.context = context;
-    const limiter = context.createDynamicsCompressor();
-    this.output = limiter;
-    limiter.threshold.value = -12;
-    limiter.knee.value = 6;
-    limiter.ratio.value = 6;
-    limiter.attack.value = 0.003;
-    limiter.release.value = 0.10;
+    this.bank = soundBank(context);
+    this.output = context.createDynamicsCompressor();
+    this.output.threshold.value = -8;
+    this.output.knee.value = 6;
+    this.output.ratio.value = 8;
+    this.output.attack.value = .002;
+    this.output.release.value = .09;
     const level = context.createGain();
     this.master = level.gain;
-    this.master.value = 0.70;
-    limiter.connect(level).connect(context.destination);
+    this.master.value = .70;
+    this.output.connect(level).connect(context.destination);
+    this.voices = new Map();
+    this.reset();
+  }
 
-    this.hum = context.createGain();
-    this.hum.gain.value = 0;
-    this.hum.connect(this.output);
-    this.motor = context.createOscillator();
-    const harmonics = new Float32Array([0, 1, 0.24, 0.26, 0.11, 0.07]);
-    this.motor.setPeriodicWave(context.createPeriodicWave(new Float32Array(harmonics.length), harmonics));
-    this.motor.frequency.value = 45;
-    this.motor.connect(this.hum);
-    this.motor.start();
-
-    this.roll = context.createGain();
-    this.roll.gain.value = 0;
-    this.roll.connect(this.output);
-    this.rollingBalls = context.createBufferSource();
-    this.rollingBalls.buffer = makeRattle(context);
-    this.rollingBalls.loop = true;
-    this.rollingBalls.connect(this.roll);
-    this.rollingBalls.start();
-
-    this.noise = context.createBuffer(1, Math.ceil(context.sampleRate * 0.6), context.sampleRate);
-    const samples = this.noise.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) samples[i] = 2 * Math.random() - 1;
-    this.bursts = new Set();
-    this.lastImpact = -1;
-    this.phase = '';
-    this.count = 0;
-    this.inFeed = BALL_COUNT;
+  reset(machine) {
+    this.phase = machine?.release?.phase ?? '';
+    this.count = machine?.drawn.length ?? 0;
+    this.nextDrive = this.nextTap = this.nextKnock = this.nextSlide = 0;
+    this.peak = this.energy = this.ticks = 0;
   }
 
   silence(machine) {
     const now = this.context.currentTime;
-    for (const gain of [this.hum.gain, this.roll.gain]) {
-      gain.cancelScheduledValues(now);
-      gain.setValueAtTime(0, now);
+    for (const [source, volume] of this.voices) {
+      volume.gain.setTargetAtTime(0, now, .003);
+      source.stop(now + .015);
     }
-    for (const source of this.bursts) source.stop(now);
-    this.phase = '';
-    this.count = machine.drawn.length;
-    this.inFeed = machine.inFeed;
-    this.lastImpact = -1;
+    this.voices.clear();
+    this.reset(machine);
   }
 
-  burst(frequency, gain, duration, delay = 0, width = 1.8) {
+  play(type, gain, delay = 0) {
+    if (gain <= .001 || this.voices.size >= 32) return;
     const ctx = this.context;
-    const when = ctx.currentTime + delay;
     const source = ctx.createBufferSource();
-    source.buffer = this.noise;
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.frequency.value = frequency;
-    band.Q.value = width;
+    source.buffer = pick(this.bank[type]);
     const volume = ctx.createGain();
-    volume.gain.setValueAtTime(0.0001, when);
-    volume.gain.exponentialRampToValueAtTime(gain, when + 0.003);
-    volume.gain.exponentialRampToValueAtTime(0.0001, when + duration);
-    source.connect(band).connect(volume).connect(this.output);
-    this.bursts.add(source);
+    volume.gain.value = gain;
+    source.connect(volume).connect(this.output);
+    this.voices.set(source, volume);
     source.onended = () => {
-      this.bursts.delete(source);
-      source.disconnect(); band.disconnect(); volume.disconnect();
+      this.voices.delete(source);
+      source.disconnect();
+      volume.disconnect();
     };
-    source.start(when, Math.random() * (this.noise.duration - duration - 0.01));
-    source.stop(when + duration + 0.005);
+    source.start(ctx.currentTime + delay);
   }
 
-  update(machine, peak, accelerated) {
+  // Sample all physics steps between renders. A ball at rest still reports
+  // the impulse cancelling gravity, so it must not sound like a collision.
+  collect(machine) {
+    this.ticks++;
+    this.peak = Math.max(this.peak, machine.impact);
+    for (const ball of machine.balls) {
+      if (ball.feedLane !== null || ball.impact < .85) continue;
+      const impulse = Math.min(7, ball.impact - .85);
+      this.energy += impulse * impulse;
+    }
+  }
+
+  update(machine, accelerated) {
     const now = this.context.currentTime;
     const running = machine.state === 'running';
-    const power = running ? machine.power : 0;
-    const phase = machine.release?.phase ?? (machine.inFeed && running ? 'gate' : machine.state);
-    const extracting = phase === 'lift' || phase === 'rail';
-    const contact = running ? movingContacts(machine.balls) : 0;
-    this.roll.gain.setTargetAtTime(contact * (extracting ? 0.23 : 0.54), now, 0.05);
-    this.rollingBalls.playbackRate.setTargetAtTime(0.86 + 0.23 * contact, now, 0.10);
-    this.hum.gain.setTargetAtTime(power * (extracting ? 0.045 : 0.080), now, 0.07);
-    this.motor.frequency.setTargetAtTime(42 + 38 * power, now, 0.075);
+    const release = machine.release;
+    const phase = release?.phase ?? (machine.inFeed && running ? 'gate' : machine.state);
+    const peak = this.peak;
+    const activity = Math.min(1, Math.sqrt(this.energy / Math.max(1,this.ticks)) / 8);
+    const span = Math.min(.075, this.ticks * TIME_STEP);
+    this.peak = this.energy = this.ticks = 0;
 
     if (phase !== this.phase) {
-      if (phase === 'gate') {
-        this.burst(840, 0.95, 0.12);
-        this.burst(1900, 0.46, 0.055, 0.065);
+      if (phase === 'gate' && machine.feedGate < 1 && !accelerated) {
+        this.play('latch', .38);
+        this.play('slide', .066);
+        this.play('knock', .25, .095);
+        this.play('tap', .18, .29);
       } else if (phase === 'lift' && !accelerated) {
-        this.burst(890, 0.32, 0.22, 0, 3.4);
+        this.play('latch', .32);
       } else if (phase === 'rail' && !accelerated) {
-        this.burst(1330, 0.47, 0.19, 0, 1.35);
+        this.play('tap', .28);
+        this.play('tap', .18, .039);
       }
       this.phase = phase;
     }
-    const dropped = this.inFeed - machine.inFeed;
-    if (running && dropped > 0) {
-      this.burst(1050 + Math.random() * 750, Math.min(0.78, 0.23 + dropped * 0.07), 0.068);
-    }
-    this.inFeed = machine.inFeed;
     if (machine.drawn.length > this.count && (!accelerated || !running)) {
-      this.burst(830, 1.02, 0.080);
-      this.burst(2040, 0.48, 0.048, 0.030);
+      this.play('latch', .34);
+      this.play('tap', .22, .031);
+      this.play('tap', .13, .079);
     }
     this.count = machine.drawn.length;
-    if (running && peak > 1.4 && now - this.lastImpact > (accelerated ? 0.15 : 0.060)) {
-      const strength = Math.min(1, peak / 8);
-      this.burst(640 + Math.random() * 700, strength * (extracting ? 0.52 : 0.86),
-        0.037 + strength * 0.034, 0, 1.1);
-      this.lastImpact = now;
+    if (!running) return;
+
+    // All scheduling uses real audio time. Bound the lookahead so a slow
+    // frame or 22x fast draw cannot dump a backlog of clacks into one frame.
+    const level = accelerated ? .40 : release ? .73 : 1;
+    if (machine.power && now >= this.nextDrive) {
+      this.play('drive', level * machine.power * (.126 + .017 * activity));
+      this.nextDrive = now + random(.14, .2);
+    }
+    if (release && !accelerated && now >= this.nextSlide) {
+      const motion = phase === 'lift' ? Math.abs(machine.liftSpeed) / 7 : release.omega / 5;
+      this.play('slide', .035 * Math.min(1, motion));
+      this.nextSlide = now + .12;
+    }
+    if (!span || (!activity && !machine.power)) return;
+    if (peak > 3 && now >= this.nextKnock) {
+      this.play('knock', level * Math.min(.25, .114 + peak * .013));
+      this.play('tap', level * Math.min(.165, peak * .016), random(.004, .024));
+      this.nextKnock = now + random(.038, .082);
+    }
+    const drop = machine.time < 1 && !accelerated;
+    const spacing = (drop ? .031 : accelerated ? .07 : .034) / (.48 + activity * .88);
+    this.nextTap = Math.max(this.nextTap, now);
+    while (this.nextTap < now + span) {
+      const strength = random(.72, 1.22) * (.114 + .086 * activity);
+      this.play(drop ? 'drop' : 'tumble', level * strength * (drop ? .85 : 1), this.nextTap - now);
+      this.nextTap += random(.53, 1.47) * spacing;
     }
   }
 }
