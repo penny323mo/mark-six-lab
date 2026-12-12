@@ -1,3 +1,4 @@
+import { cyclorama, studioSign, floorFinish, wallSpan, wallBottom, wallHeight } from './backdrop.js';
 import * as THREE from 'three';
 import { studioCamera } from './camera.js';
 import { MARK_SIX, letteringSurface } from './lettering.js';
@@ -6,8 +7,8 @@ import { ARM_RADIUS, BALL_RADIUS, CHAMBER_RADIUS, FEED_CHANNELS, FEED_MOUTH_Y, F
   FEED_TOP_Y, GUIDE_BASE, GUIDE_RADIUS, POCKET_Y, TRACK_END, TRACK_RADIUS,
   armPoints, railPosition } from './physics.js';
 
-const pigments = { red: '#cc1023', blue: '#0572b2', green: '#208126' };
-const diskRatio = 0.58;
+const pigments = { red: '#e00921', blue: '#0075c5', green: '#029045' };
+const diskRatio = 0.605;
 
 function ballTexture(number) {
   const canvas = document.createElement('canvas');
@@ -23,11 +24,11 @@ function ballTexture(number) {
   context.fill();
   context.textAlign = 'center';
   const label = String(number);
-  context.font = '900 112px Arial, sans-serif';
+  context.font = '900 110px Arial, sans-serif';
   const metrics = context.measureText(label);
   context.fillStyle = '#080b0e';
   context.fillText(label, center, center + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2);
-  if (number === 6 || number === 9) context.fillRect(center - 19, center + 51, 38, 5);
+  if (number === 6 || number === 9) context.fillRect(center - 19, center + 50, 38, 6);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -70,7 +71,7 @@ function cylinder(parent, top, bottom, height, material, x, y, z) {
 
 function glassMaterial() {
   const material = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.016, transmission: 1, thickness: 0.018, ior: 1.49,
+    color: 0xffffff, roughness: 0.055, transparent: true, opacity: 0.035, envMapIntensity: 1.05,
     depthWrite: false,
   });
   material.onBeforeCompile = shader => {
@@ -83,16 +84,28 @@ function glassMaterial() {
         '#include <clipping_planes_fragment>\n if (bowlPoint.y > 0.0) { for (int i = 0; i < '
         + FEED_CHANNELS.length + '; i++) { if (distance(bowlPoint.xz, feedCenters[i]) < '
         + (FEED_RADIUS + 0.004) + ') discard; } }');
+    // One pass for thin acrylic. Keep the reflected softboxes even at low face opacity.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', [
+      'float edge = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)),0.,1.), 2.5);',
+      'vec3 glints = reflectedLight.indirectSpecular + reflectedLight.directSpecular;',
+      'diffuseColor.a = clamp(0.021 + edge * 0.52 + dot(glints,vec3(0.66)),0.0,0.82);',
+      'outgoingLight = mix(vec3(0.36,0.62,0.98),vec3(0.89,0.96,1.0),edge) + glints;',
+      '#include <opaque_fragment>',
+    ].join('\n'));
   };
   return material;
 }
 
 function studioEnvironment(renderer) {
   const studio = new THREE.Scene();
-  studio.background = new THREE.Color(0x535260);
+  studio.background = new THREE.Color(0x354061);
   const cards = [
-    { position: [-3.8, 5.3, 4.2], size: [4.3, 2.5], color: 0xfff3df, power: 5.0 },
-    { position: [4.2, 2.5, 2.0], size: [1.3, 4.3], color: 0xe0ecff, power: 3.0 },
+    { position: [-2.95, 4.1, 4.1], size: [2.8, 0.18], color: 0xeefbff, power: 6.0 },
+    { position: [0, 5.9, -1.3], size: [5.0, 1.1], color: 0xeff8ff, power: 6.2 },
+    { position: [3.7, 0, -2.1], size: [0.2, 5.5], color: 0xbbdfff, power: 5.7 },
+    { position: [-5.1, -1.8, 1], size: [1.8, 3.2], color: 0x88aaff, power: 1.9 },
+    { position: [-3.8, 5.3, 4.2], size: [3.8, 0.62], color: 0xfff3df, power: 7.0 },
+    { position: [4.2, 2.5, 2.0], size: [0.55, 3.2], color: 0xe0ecff, power: 5.1 },
     { position: [-2.4, 2.8, -3.8], size: [3.4, 1.1], color: 0xe7eeff, power: 3.4 },
     { position: [-2.7, 1.0, 3.2], size: [0.18, 2.5], color: 0xfff5e9, power: 5.6 },
     { position: [1.4, 3.1, 2.8], size: [0.9, 0.17], color: 0xf7fbff, power: 5.3 },
@@ -153,47 +166,72 @@ function makeStudio(scene) {
     return place(new THREE.CylinderGeometry(radius, radius, height, 120, 1, true, wallStart, sweep),
       material, scene, 0, y, 0);
   }
-  const wallCanvas = document.createElement('canvas');
-  wallCanvas.width = 1024;
-  wallCanvas.height = 512;
-  const ctx = wallCanvas.getContext('2d');
-  const wash = ctx.createLinearGradient(0, 0, 0, 512);
-  for (const [stop, color] of [[0, '#747179'], [0.28, '#bbafac'], [0.63, '#c1b6b8'],
-    [0.83, '#a8a3b6'], [0.95, '#8587bb'], [1, '#7c7dda']]) wash.addColorStop(stop, color);
-  ctx.fillStyle = wash;
-  ctx.fillRect(0, 0, 1024, 512);
-  for (const x of [98, 356, 660, 926]) {
-    const pool = ctx.createRadialGradient(x, 507, 0, x, 507, 150);
-    pool.addColorStop(0, '#a6aeff65');
-    pool.addColorStop(1, '#8990cc00');
-    ctx.fillStyle = pool;
-    ctx.fillRect(x - 150, 357, 300, 155);
+  const screen = new THREE.MeshBasicMaterial({ side: THREE.BackSide, toneMapped: false });
+  wall(wallRadius, wallHeight, wallBottom + wallHeight / 2, screen);
+  const trim = new THREE.MeshStandardMaterial({color:0xaab9d4, roughness:0.29, metalness:0.64, side:THREE.BackSide});
+  const inset = new THREE.MeshBasicMaterial({color:0x101630, side:THREE.BackSide, toneMapped:false});
+  const strip = new THREE.MeshBasicMaterial({color:0xd6f4ff, side:THREE.BackSide, toneMapped:false});
+  const foot = strip.clone();
+  // Stepped strips are solid from oblique and overhead camera angles too.
+  for (const [i,mat] of [strip,trim,inset,trim,strip,inset,trim,inset,foot,trim].entries()) {
+    const heights = [0.045,0.17,0.22,0.15,0.03,0.24,0.17,0.36,0.055,0.25];
+    const top = wallBottom - heights.slice(0,i).reduce((a,b)=>a+b,0);
+    wall(wallRadius-0.025-i*0.018, heights[i]+0.025, top-heights[i]/2, mat);
   }
-  const texture = new THREE.CanvasTexture(wallCanvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  wall(wallRadius, 11, 3.97, new THREE.MeshBasicMaterial({ map: texture, side: THREE.BackSide, toneMapped: false }));
-  const wallFinish = color => new THREE.MeshStandardMaterial({ color, roughness: 0.64, side: THREE.BackSide });
-  wall(wallRadius - 0.04, 0.21, -1.60, wallFinish(0xe0dce1));
-  wall(wallRadius - 0.07, 0.28, -1.84, wallFinish(0x24232d));
-  wall(wallRadius - 0.12, 0.10, -2.03, wallFinish(0xc7c8d0));
-  wall(wallRadius - 0.14, 0.40, -2.29, wallFinish(0x292734));
-  wall(wallRadius - 0.18, 0.65, -2.82, wallFinish(0x9fa2b2));
-
-  const words = [printPanel(MARK_SIX, 105, '#575569', 19), printPanel('六合彩', 105, '#605e70', 16)];
-  const panel = letteringSurface(5.7, 1.03, wallRadius - 0.045, wallRadius - 0.045, true);
-  for (let row = 0; row < 3; row++) {
-    for (let col = -4; col <= 4; col++) {
-      const angle = (col + (row % 2) * 0.47) * 0.55;
-      const material = words[Math.abs(col + row) % 2];
-      const board = place(panel, material, scene, 0, 3.06 - row * 1.57, 0);
-      board.rotation.y = -angle;
+  const floorMat = new THREE.MeshBasicMaterial({toneMapped:false});
+  const floor = place(new THREE.PlaneGeometry(32,32),floorMat, scene, 0, floorY - 0.015, 0);
+  floor.rotation.x = -Math.PI/2;
+  const shadow = place(floor.geometry,new THREE.ShadowMaterial({
+    opacity: 0.38, color:0x010613, depthWrite:false
+  }),scene,0,floorY - 0.009,0);
+  shadow.rotation.x = -Math.PI/2;
+  shadow.receiveShadow = true;
+  const signMap = new THREE.CanvasTexture(studioSign());
+  signMap.colorSpace = THREE.SRGBColorSpace;
+  signMap.anisotropy = 4;
+  const signShape = letteringSurface(3.84,2.24,wallRadius-0.04,wallRadius-0.04,true);
+  const signs = [-1,1].map(side => {
+    const material = new THREE.MeshBasicMaterial({
+      map:signMap, transparent:true, depthWrite:false, toneMapped:false
+    });
+    const sign = place(signShape, material, scene, 0, 1.87, 0);
+    sign.rotation.y = side * 5.58/wallRadius;
+    sign.renderOrder = -1;
+    return sign;
+  });
+  const point = new THREE.Vector3();
+  function frameSigns(camera) {
+    camera.updateMatrixWorld();
+    for (const sign of signs) {
+      if (!sign.visible) continue;
+      sign.updateMatrixWorld();
+      let edge = 0;
+      for (const x of [-1.53,1.53]) {
+        for (const y of [-0.75,0.93]) {
+          point.set(x,y,-9.54).applyMatrix4(sign.matrixWorld).project(camera);
+          edge = Math.max(edge, Math.abs(point.x), Math.abs(point.y));
+        }
+      }
+      sign.material.opacity = 1 - THREE.MathUtils.smoothstep(edge,0.90,1.01);
     }
   }
-  const floor = place(new THREE.PlaneGeometry(60,60), new THREE.MeshStandardMaterial({
-    color: 0x676882, roughness: 0.56, metalness: 0.06,
-  }), scene, 0, floorY - 0.015, 0);
-  floor.rotation.x = -Math.PI/2;
-  floor.receiveShadow = true;
+  function relight(classic) {
+    for (const sign of signs) sign.visible = !classic;
+    const map = new THREE.CanvasTexture(cyclorama(classic));
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    map.repeat.x = -1;
+    map.offset.x = 1;
+    screen.map?.dispose();
+    screen.map = map;
+    floorMat.map?.dispose();
+    floorMat.map = new THREE.CanvasTexture(floorFinish(classic));
+    floorMat.map.colorSpace = THREE.SRGBColorSpace;
+    foot.color.set(classic ? 0xff6349 : 0x66bbff);
+    trim.color.set(classic ? 0xfff5e8 : 0xb6d0ff);
+    trim.metalness = classic ? 0.19 : 0.56;
+    inset.color.set(classic ? 0x272231 : 0x0a122b);
+  }
   const shadowCanvas = document.createElement('canvas');
   shadowCanvas.width = shadowCanvas.height = 128;
   const shadowCtx = shadowCanvas.getContext('2d');
@@ -207,20 +245,21 @@ function makeStudio(scene) {
     map: new THREE.CanvasTexture(shadowCanvas), transparent: true, depthWrite: false,
   }), scene, 0.12, floorY + 0.002, -0.09);
   contact.rotation.x = -Math.PI / 2;
-  const line = new THREE.MeshBasicMaterial({ color: 0x88889f });
-  for (const r of [3.70, 5.12]) {
-    const ring = place(new THREE.RingGeometry(r, r + 0.012, 120), line, scene, 0, floorY, 0);
+  const line = new THREE.MeshBasicMaterial({ color: 0x8199bd });
+  for (const r of [2.58, 2.64, 4.20, 6.60, 6.72]) {
+    const ring = place(new THREE.RingGeometry(r, r + 0.021, 120), line, scene, 0, floorY, 0);
     ring.rotation.x = -Math.PI/2;
   }
   makeStudioWings(scene, floorY);
+  return {relight, frameSigns};
 }
 
 function makeStudioWings(scene, floorY) {
   const paint = color => new THREE.MeshStandardMaterial({ color, roughness: 0.66, side: THREE.DoubleSide });
-  const cream = paint(0xd4c8b5);
-  const charcoal = paint(0x27272a);
+  const cream = paint(0xa0aac1);
+  const charcoal = paint(0x1c273c);
   const alloy = new THREE.MeshStandardMaterial({ color: 0xb3afb0, metalness: 0.68, roughness: 0.34 });
-  const amber = new THREE.MeshBasicMaterial({ color: 0xef7956 });
+  const amber = new THREE.MeshBasicMaterial({ color: 0x96dbff });
   const radius = 14.6;
   const inner = (r, h, y, material) =>
     place(new THREE.CylinderGeometry(r, r, h, 96, 1, true), material, scene, 0, y, 0);
@@ -276,8 +315,8 @@ function makeStudioWings(scene, floorY) {
 function makeMachine(scene) {
   const shell = new THREE.Group();
   scene.add(shell);
-  const enamel = new THREE.MeshStandardMaterial({ color: 0xe3e0dd, roughness: 0.35, metalness: 0.16 });
-  const chrome = new THREE.MeshStandardMaterial({ color: 0xb2b2ba, roughness: 0.23, metalness: 0.86 });
+  const enamel = new THREE.MeshStandardMaterial({ color: 0xfafaff, roughness: 0.23, metalness: 0.24 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xd6e0ed, roughness: 0.14, metalness: 0.88 });
   const graphite = new THREE.MeshStandardMaterial({ color: 0x353840, roughness: 0.32, metalness: 0.65 });
   const acrylic = new THREE.MeshPhysicalMaterial({ color: 0xc9d9ef, roughness: 0.10, metalness: 0.05,
     transparent: true, opacity: 0.23, depthWrite: false, side: THREE.DoubleSide });
@@ -288,18 +327,25 @@ function makeMachine(scene) {
       '#include <opaque_fragment>',
     ].join('\n'));
   };
-  const lip = new THREE.MeshBasicMaterial({ color: 0xdce5f4, transparent: true, opacity: 0.67, depthWrite: false });
-  const lamp = new THREE.MeshBasicMaterial({ color: 0xf1ece2, toneMapped: false });
+  const lip = new THREE.MeshBasicMaterial({ color: 0xdce5f4, transparent: true, opacity: 0.56, depthWrite: false });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  const reflected = new THREE.MeshBasicMaterial({color:0xf1fdff,transparent:true,opacity:0.56,depthWrite:false});
+  const softEdge = new THREE.MeshBasicMaterial({color:0xc6e7ff,transparent:true,opacity:0.17,depthWrite:false});
   const redDiffuser = new THREE.MeshStandardMaterial({
-    color: 0xad261b, emissive: 0xe22f14, emissiveIntensity: 0.56, roughness: 0.29,
+    color: 0xf32316, emissive: 0xff2711, emissiveIntensity: 1.12, roughness: 0.29,
   });
   const liftLight = new THREE.MeshBasicMaterial({ color: 0xe3fcff, toneMapped: false });
   const clearBowl = place(new THREE.SphereGeometry(CHAMBER_RADIUS, 72, 52, 0, Math.PI * 2, 0.10, Math.PI - 0.24),
     glassMaterial(), shell);
   clearBowl.renderOrder = 1;
   torus(shell, 1.64, 0.010, lip, -0.20);
-  torus(shell, 1.53, 0.013, lip, 0.64, 0.63, 1.40);
-  torus(shell, 1.32, 0.009, lip, 1.00, 0.55, 0.20);
+  // Concentric reflections sit just above the sphere, with a feathered lip.
+  for (const [r, width, from, angle] of [[1.49,0.014,0.32,0.64],[1.45,0.007,0.27,0.68],
+    [1.20,0.025,2.14,0.68],[1.26,0.009,2.12,0.62],[1.57,0.009,2.83,0.53]]) {
+    const depth = Math.sqrt(CHAMBER_RADIUS ** 2-r*r);
+    torus(shell,r,width,reflected,depth,angle,from).renderOrder = 5;
+    torus(shell,r,width*2.7,softEdge,depth,angle,from).renderOrder = 5;
+  }
 
   // Paired acrylic tracks sit in front of the opal arch. Their centerline is the physical rail.
   for (const side of [-1, 1]) {
@@ -308,7 +354,9 @@ function makeMachine(scene) {
       return torus(shell, radius, thickness, material, z, sweep, start);
     };
     arc(TRACK_RADIUS + 0.045, 0.116, enamel, -0.175);
-    arc(TRACK_RADIUS + 0.056, 0.084, lamp, -0.086);
+    arc(TRACK_RADIUS + 0.046, 0.092, lamp, -0.082);
+    arc(TRACK_RADIUS - 0.078, 0.014, lamp, -0.045);
+    arc(TRACK_RADIUS + 0.006, 0.18, softEdge, -0.125);
     arc(TRACK_RADIUS, BALL_RADIUS + 0.033, acrylic, 0).renderOrder = 4;
     arc(TRACK_RADIUS + 0.14, 0.016, chrome, 0.064);
     arc(TRACK_RADIUS - 0.142, 0.013, lip, 0.067);
@@ -357,6 +405,12 @@ function makeMachine(scene) {
       pin.rotation.x = Math.PI / 2;
     }
   }
+  for (const side of [-1,1]) {
+    const x = side * (rackWidth / 2 + 0.032);
+    const h = FEED_TOP_Y - FEED_SHELF_Y;
+    place(new THREE.BoxGeometry(0.055,h,0.32),acrylic,shell,x,FEED_SHELF_Y+h/2,-0.48);
+    cylinder(shell,0.012,0.012,h,lip,x,FEED_SHELF_Y+h/2,-0.30);
+  }
   const top = place(new THREE.BoxGeometry(0.65, 0.20, 0.41), acrylic, shell, 0, 1.88, -0.025);
   top.renderOrder = 2;
   for (const x of [-0.29,0.29]) {
@@ -384,7 +438,7 @@ function makeMachine(scene) {
   cylinder(shell, 1.55, 1.55, 0.049, chrome, 0, -1.925, -0.04);
   cylinder(shell, 1.55, 1.53, 0.058, redDiffuser, 0, -1.975, -0.04);
   const diodes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.034, 0.026, 0.009),
-    new THREE.MeshBasicMaterial({ color: 0xff9254, toneMapped: false }), 144);
+    new THREE.MeshBasicMaterial({ color: 0xffd286, toneMapped: false }), 144);
   const diode = new THREE.Object3D();
   for (let i = 0; i < diodes.count; i++) {
     const angle = i / diodes.count * 2 * Math.PI;
@@ -397,6 +451,11 @@ function makeMachine(scene) {
   cylinder(shell, 1.50, 1.47, 0.055, graphite, 0, -2.024, -0.04);
   const pedestal = cylinder(shell, 1.37, 1.15, 1.03, enamel, 0, -2.54, -0.04);
   cylinder(shell, 1.16, 1.18, 0.065, chrome, 0, -3.073, -0.04);
+  for(const [radius,y] of [[1.19,-2.958],[1.35,-2.16]]) {
+    const edge = torus(shell,radius,0.012,chrome,-0.04);
+    edge.rotation.x = Math.PI / 2;
+    edge.position.y = y;
+  }
   const { radiusTop, radiusBottom, height } = pedestal.geometry.parameters;
   const labelY = pedestal.position.y + 0.03;
   const labelHeight = 0.285;
@@ -416,7 +475,6 @@ function makeThreeScene(host) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.99;
-  renderer.transmissionResolutionScale = 1;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.domElement.setAttribute('aria-hidden', 'true');
@@ -424,7 +482,7 @@ function makeThreeScene(host) {
   const scene = new THREE.Scene();
   scene.environment = studioEnvironment(renderer);
   scene.environmentIntensity = 0.83;
-  scene.add(new THREE.HemisphereLight(0xe6e9f3, 0x5c5061, 0.46));
+  scene.add(new THREE.HemisphereLight(0xe6e9f3, 0x5c5061, 0.40));
   const key = new THREE.DirectionalLight(0xfff0db, 1.94);
   key.position.set(-3.8, 5.3, 4.2);
   key.castShadow = true;
@@ -438,19 +496,19 @@ function makeThreeScene(host) {
   key.shadow.bias = -0.00045;
   key.shadow.radius = 4.6;
   key.shadow.intensity = 0.62;
-  const fill = new THREE.DirectionalLight(0xd3dfff, 0.78);
+  const fill = new THREE.DirectionalLight(0xd3dfff, 0.68);
   fill.position.set(4.2, 2.5, 2);
   const rimLight = new THREE.DirectionalLight(0xe1eaff, 0.92);
   rimLight.position.set(-2.4, 2.8, -3.8);
   scene.add(key, fill, rimLight);
 
-  makeStudio(scene);
+  const {relight, frameSigns} = makeStudio(scene);
   const { paddles, piston, cup, feedSlides } = makeMachine(scene);
   const ballGeometry = numberedBallGeometry();
   const ballMeshes = new Map();
   for (const number of BALL_NUMBERS) {
     const material = new THREE.MeshPhysicalMaterial({
-      map: ballTexture(number), roughness: 0.50, metalness: 0, clearcoat: 0.16, clearcoatRoughness: 0.34,
+      map: ballTexture(number), roughness: 0.31, metalness: 0, clearcoat: 0.23, clearcoatRoughness: 0.19, envMapIntensity: 0.76,
     });
     const mesh = place(ballGeometry, material, scene);
     mesh.castShadow = true;
@@ -460,6 +518,7 @@ function makeThreeScene(host) {
 
   const navigation = studioCamera(renderer.domElement);
   let quality = 1;
+  let look;
   let lastInteractionFrame = 0;
   let slowFrames = 0;
   let quickFrames = 0;
@@ -476,12 +535,13 @@ function makeThreeScene(host) {
     const width = host.clientWidth;
     const height = host.clientHeight;
     if (!width || !height) return;
-    const nativeRatio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2000000 / (width * height)));
+    // Supersample stills on 1x displays so the small printed disks stay legible.
+    const targetRatio = Math.max(quality === 1 ? 1.25 : 1, window.devicePixelRatio || 1);
+    const nativeRatio = Math.min(targetRatio, 2, Math.sqrt(2000000 / (width * height)));
     const ratio = nativeRatio * quality;
     if (width === bufferWidth && height === bufferHeight && ratio === bufferRatio) return;
     bufferWidth = width; bufferHeight = height; bufferRatio = ratio;
     navigation.resize(width, height);
-    renderer.transmissionResolutionScale = Math.max(0.65, quality);
     renderer.setDrawingBufferSize(width, height, ratio);
     needsDraw = true;
   }
@@ -513,6 +573,7 @@ function makeThreeScene(host) {
   new ResizeObserver(() => {
     resize();
     if (needsDraw && previousMachine) {
+      frameSigns(navigation.camera);
       renderer.render(scene, navigation.camera);
       needsDraw = false;
     }
@@ -521,6 +582,18 @@ function makeThreeScene(host) {
 
   return {
     mode: '3d',
+    setLook(next) {
+      if (next === look) return;
+      look = next;
+      const classic = look === 'studio';
+      relight(classic);
+      key.color.set(classic ? 0xffe5c7 : 0xfff5e8);
+      fill.color.set(classic ? 0xebe6ff : 0xaaccff);
+      rimLight.color.set(classic ? 0xffeee0 : 0x8ac4ff);
+      rimLight.intensity = classic ? 1.22 : 2.28;
+      scene.environmentIntensity = classic ? 0.97 : 1.07;
+      needsDraw = true;
+    },
     setView(view) { closeup = view === 'close'; navigation.setView(view); },
     setExplore: navigation.setExplore,
     setNavigationMode: navigation.setNavigationMode,
@@ -565,6 +638,7 @@ function makeThreeScene(host) {
       piston.scale.y = Math.max(0.01, machine.liftY - shaftBottom);
       piston.position.y = shaftBottom + piston.scale.y / 2;
       cup.position.y = machine.liftY;
+      frameSigns(navigation.camera);
       renderer.render(scene, navigation.camera);
     },
   };
@@ -574,6 +648,8 @@ function makeCanvasScene(host) {
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
   const context = canvas.getContext('2d');
+  let wall, studio;
+  const signage = studioSign();
   const navigation = studioCamera(canvas);
   host.replaceChildren(canvas);
 
@@ -589,6 +665,10 @@ function makeCanvasScene(host) {
 
   return {
     mode: '2d',
+    setLook(look) {
+      studio = look === 'studio';
+      wall = cyclorama(studio);
+    },
     setView: navigation.setView,
     setExplore: navigation.setExplore,
     setNavigationMode: navigation.setNavigationMode,
@@ -607,15 +687,99 @@ function makeCanvasScene(host) {
       const project = p => [p.x * cosine - p.z * sine,
         -p.y * Math.cos(elevation) + (p.x * sine + p.z * cosine) * Math.sin(elevation)];
       const [cx, cy] = project(frameTarget);
-      context.clearRect(0, 0, width, height);
+      const backdropWidth = scale * wallSpan * 0.575;
+      const backdropHeight = Math.max(height, scale * wallHeight * 0.68);
+      const horizon = THREE.MathUtils.clamp(height/2 +
+        (frameTarget.y + 1.1 * Math.cos(elevation) - 6 * Math.sin(elevation))*scale, 0,height);
+      const ground = context.createLinearGradient(0,horizon,0,height + 1);
+      ground.addColorStop(0,studio ? '#9b9bc2' : '#405fa0');
+      ground.addColorStop(1,studio ? '#454661' : '#112143');
+      context.fillStyle = ground;
+      context.fillRect(0,0,width,height);
+      const offset = -width / 2 + (angle / Math.PI * backdropWidth);
+      const shift = (-offset - backdropWidth/2) % backdropWidth;
+      for(let x=shift-backdropWidth;x<width;x+=backdropWidth) {
+        context.drawImage(wall,x,horizon-backdropHeight,backdropWidth,backdropHeight);
+        if (!studio) {
+          const unit = backdropWidth / wallSpan;
+          const y = horizon - 3.37 * unit;
+          for (const side of [-1,1]) {
+            const center = x + backdropWidth/2 + side*5.58*unit;
+            if (center-1.6*unit < 0 || center+1.6*unit > width || y < unit*1.10) continue;
+            context.drawImage(signage,center-1.92*unit,y-1.12*unit,3.84*unit,2.24*unit);
+          }
+        }
+      }
+      context.fillStyle = '#cedfff';
+      context.fillRect(0,horizon,width,scale*0.05);
+      context.fillStyle = '#111831';
+      context.fillRect(0,horizon+scale*0.05,width,scale*0.15);
+      context.fillRect(0,horizon+scale*0.29,width,scale*0.13);
+      context.fillStyle = studio ? '#f86c51' : '#74cffe';
+      context.fillRect(0,horizon+scale*0.49,width,scale*0.026);
       context.save();
       context.translate(width / 2 - cx * scale, height / 2 - cy * scale);
       context.scale(scale, scale);
 
+      const yFloor = 3.12 * Math.cos(elevation);
+      function oval(y,rx,ry,paint) {
+        context.beginPath();
+        context.ellipse(0,y,rx,ry,0,0,Math.PI * 2);
+        context.fillStyle = paint;
+        context.fill();
+      }
+      const tilt = Math.max(0.09,Math.abs(Math.sin(elevation)));
+      for (const radius of [2.58,2.66,4.2]) {
+        context.beginPath();
+        context.ellipse(0,yFloor,radius,radius*tilt,0,0,Math.PI*2);
+        context.strokeStyle = '#adcbff80';
+        context.lineWidth = 0.02;
+        context.stroke();
+      }
+      oval(yFloor,1.54,0.18+tilt,'#06102165');
+      context.save();
+      context.scale(1, Math.max(.18,Math.cos(elevation)));
+      const base = context.createLinearGradient(-1.4,0,1.4,0);
+      for (const [t,color] of [[0,'#667aa1'],[.14,'#a1b4d0'],[.36,'#fafbff'],[.58,'#cdd6ed'],
+        [.82,'#90a1c5'],[.94,'#c1d2e2'],[1,'#637696']]) base.addColorStop(t,color);
+      oval(3.05,1.15,0.1,'#54648c');
+      context.beginPath();
+      context.moveTo(-1.36,1.97);
+      context.lineTo(1.36,1.97);
+      context.lineTo(1.15,3.04);
+      context.quadraticCurveTo(0,3.22,-1.15,3.04);
+      context.closePath();
+      context.fillStyle=base;
+      context.fill();
+      for (const [y,color] of [[2.07,'#374966'],[2.015,'#ef3a16'],[1.97,'#ffae7d'],[1.936,base]]) {
+        oval(y,1.53,.13,color);
+      }
+      context.save();
+      context.scale(.001,.001);
+      context.font='600 166px Arial,sans-serif';
+      context.textAlign='center';
+      context.fillStyle='#263855';
+      context.fillText(MARK_SIX,0,2630);
+      context.restore();
+      for(const side of [-1,1]) {
+        context.save();
+        context.scale(side,1);
+        context.beginPath();
+        context.moveTo(0.23,1.65);
+        context.quadraticCurveTo(1.19,1.60,1.65,0.59);
+        context.lineTo(1.93,0.54);
+        context.quadraticCurveTo(1.60,1.85,0.33,1.89);
+        context.closePath();
+        context.fillStyle=base;
+        context.fill();
+        context.restore();
+      }
+      context.restore();
+
       const glass = context.createRadialGradient(-0.85, -1.05, 0, 0, 0, CHAMBER_RADIUS);
-      glass.addColorStop(0, '#667e899c');
-      glass.addColorStop(0.55, '#26394256');
-      glass.addColorStop(1, '#15282f99');
+      glass.addColorStop(0, '#e6f3ff8a');
+      glass.addColorStop(0.55, '#ccdeff10');
+      glass.addColorStop(1, '#daeaff5e');
       context.fillStyle = glass;
       context.beginPath();
       context.arc(0, 0, CHAMBER_RADIUS, 0, Math.PI * 2);
@@ -629,25 +793,14 @@ function makeCanvasScene(host) {
       context.strokeStyle = '#d3edff';
       context.stroke();
 
-      context.beginPath();
-      context.moveTo(-0.85, 1.76);
-      context.lineTo(0.85, 1.76);
-      context.lineTo(1.13, 2.43);
-      context.lineTo(-1.13, 2.43);
-      context.closePath();
-      const base = context.createLinearGradient(-1.1, 0, 1.1, 0);
-      base.addColorStop(0, '#67839d');
-      base.addColorStop(0.45, '#d2e2ed');
-      base.addColorStop(1, '#586c85');
-      context.fillStyle = base;
-      context.fill();
-      context.fillStyle = '#ff482d';
-      context.fillRect(-1.2, 2.38, 2.4, 0.1);
-      context.fillStyle = '#262c40';
-      context.textAlign = 'center';
-      context.font = '600 0.16px Arial, sans-serif';
-      context.fillText(MARK_SIX, 0, 2.17);
-
+      for (const [radius, start, end, weight] of [[1.3,3.53,4.1,.035],[1.45,5.3,5.9,.022],
+        [1.24,3.47,4,.016],[1.23,4.47,4.96,.06]]) {
+        context.beginPath();
+        context.arc(0,0,radius,start,end);
+        context.lineWidth=weight;
+        context.strokeStyle='#effaffbf';
+        context.stroke();
+      }
       function line(points, color, thickness) {
         context.beginPath();
         points.forEach((p, i) => {
@@ -661,8 +814,9 @@ function makeCanvasScene(host) {
       }
       for (const i of [0, MAIN_COUNT]) {
         const rail = Array.from({length:51}, (_,n) => railPosition(i, (TRACK_END+0.08)*n/50));
-        line(rail, '#e3e5ef', 0.22);
-        line(rail, '#a9bfd0', 0.035);
+        line(rail, '#9db4d9', 0.29);
+        line(rail, '#e3e5ef', 0.24);
+        line(rail, '#ffffff', 0.17);
       }
       for (const {x,z} of FEED_CHANNELS) {
         for (const side of [-1,1]) {
@@ -676,12 +830,20 @@ function makeCanvasScene(host) {
       for (const y of [FEED_SHELF_Y + 0.03, FEED_SHELF_Y + 1.22, FEED_TOP_Y - 0.035]) {
         line([{x:-0.83,y,z:-0.39}, {x:0.83,y,z:-0.39}], '#d3d6df', 0.03);
       }
-      for (const [i,angle] of machine.angles.entries()) line(armPoints(i,angle), '#8a8c9b', 2*ARM_RADIUS);
-      line([{x:0,y:POCKET_Y,z:0}, {x:0,y:machine.liftY,z:0}], '#ebfcff', 0.18);
+      context.lineCap='round';
+      context.lineJoin='round';
+      for (const [i,angle] of machine.angles.entries()) {
+        const path = armPoints(i,angle);
+        line(path,'#485578',2*ARM_RADIUS);
+        line(path.map(p=>({...p,y:p.y+.035})),'#e3eeff',0.031);
+      }
+      if (machine.release || machine.liftY > -1.68) {
+        line([{x:0,y:-1.71,z:0}, {x:0,y:Math.max(-1.71,machine.liftY),z:0}], '#ebfcff', 0.18);
+      }
       const balls = [...machine.balls, ...machine.drawn.map((number,i) => ({number, ...railPosition(i)}))];
       if (machine.release) balls.push({number:machine.release.ball.number, ...machine.carriedPosition});
       balls.sort((a,b) => (a.z-b.z)*cosine + (a.x-b.x)*sine);
-      context.font = '900 0.134px Arial, sans-serif';
+      context.font = '900 110px Arial, sans-serif';
       context.textAlign = 'center';
       context.textBaseline = 'middle';
       for (const ball of balls) {
@@ -689,7 +851,8 @@ function makeCanvasScene(host) {
         const glaze = context.createRadialGradient(px - 0.05, py - 0.07, 0, px, py, BALL_RADIUS);
         glaze.addColorStop(0, '#fdebcd');
         glaze.addColorStop(0.42, pigments[ballColor(ball.number)]);
-        glaze.addColorStop(1, '#162536');
+        glaze.addColorStop(0.8, pigments[ballColor(ball.number)]);
+        glaze.addColorStop(1, '#182343');
         context.beginPath();
         context.arc(px, py, BALL_RADIUS, 0, Math.PI * 2);
         context.fillStyle = glaze;
@@ -699,7 +862,11 @@ function makeCanvasScene(host) {
         context.fillStyle = '#f8f1e3';
         context.fill();
         context.fillStyle = '#112235';
-        context.fillText(String(ball.number), px, py + 0.005);
+        context.save();
+        context.translate(px,py);
+        context.scale(0.001,0.001);
+        context.fillText(String(ball.number),0,6);
+        context.restore();
       }
       context.restore();
     },
@@ -721,6 +888,8 @@ export function createMachineScene(host) {
         fallback.setNavigationMode(document.querySelector('[data-navigation][aria-pressed="true"]')?.dataset.navigation ?? 'walk');
         fallback.setExplore(exploring);
         view.mode = fallback.mode;
+        view.setLook = fallback.setLook;
+        fallback.setLook(document.documentElement.dataset.look);
         view.setView = fallback.setView;
         view.setExplore = fallback.setExplore;
         view.setNavigationMode = fallback.setNavigationMode;

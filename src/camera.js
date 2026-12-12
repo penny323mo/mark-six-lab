@@ -33,8 +33,8 @@ export function shotFraming(machine, view, justSelected = false) {
     }
     return { target:{x:0,y:-0.14,z:0}, distance:7.1, fov:38.5, across:0.34 };
   }
-  return machine.inFeed > 0 ? { target: {x:0, y:1.04, z:-0.12}, distance: 12.05 }
-    : { target: {x:0, y:-0.40, z:0}, distance: 8.62 };
+  return machine.inFeed > 0 ? { target: {x:0, y:0.27, z:-0.12}, distance: 12.25, fov:view === 'side' ? 44.5 : 41.8, across:0.20 }
+    : { target: {x:0, y:-0.85, z:0}, distance: 9.85, across:0.265 };
 }
 
 export function studioCamera(canvas) {

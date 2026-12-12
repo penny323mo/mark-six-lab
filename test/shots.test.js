@@ -40,3 +40,30 @@ test('the close camera returns to the bowl between balls and follows every movin
   for (let i=0;i<200;i++) machine.advance();
   assert.ok(shotFraming(machine,'close').distance >= 7);
 });
+
+test('front and side broadcast frames keep the idle rack and working rails in view', () => {
+  for (const view of ['front', 'side']) {
+    for (const [width, height] of [[360,675],[960,560],[700,300]]) {
+      const draw = new DrawMachine(undefined, 0.23);
+      for (const loading of [true, false]) {
+        if (!loading) {
+          draw.start();
+          while (draw.inFeed && draw.time < 5) draw.advance();
+          assert.equal(draw.inFeed, 0);
+        }
+        const nav = studioCamera(new EventTarget());
+        nav.setView(view);
+        nav.resize(width, height);
+        nav.update(draw);
+        nav.camera.updateMatrixWorld();
+        const points = [[-2,0,0],[2,0,0],[0,2,0],[0,-2.5,1.32]];
+        if (loading) points.push([-.86,FEED_TOP_Y,-.30],[.86,FEED_TOP_Y,-.30]);
+        for (const pt of points) {
+          const p = new Vector3(...pt).project(nav.camera);
+          assert.ok(Math.abs(p.x) < .99 && Math.abs(p.y) < .99 && Math.abs(p.z) < 1,
+            `${view} ${width}x${height} cropped ${pt}`);
+        }
+      }
+    }
+  }
+});

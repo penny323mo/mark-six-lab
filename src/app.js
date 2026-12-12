@@ -1,4 +1,5 @@
 import './style.css';
+import './responsive.css';
 import { DrawMachine, TIME_STEP } from './physics.js';
 import { createMachineScene } from './scene.js';
 import { MachineSound } from './sound.js';
@@ -17,7 +18,9 @@ const clockFormat = new Intl.DateTimeFormat('zh-HK', { hour: '2-digit', minute: 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const viewHost = element('machine-view');
 const studioDialog = element('studio-dialog');
-const pickDialog = element('pick-dialog');
+const orderButton = element('sort-order');
+let showOriginal = false;
+let roundEntry = [];
 const rulesDialog = element('rules-dialog');
 const resultBalls = element('result-balls');
 const selectionBalls = element('selection-balls');
@@ -39,22 +42,40 @@ musicToggle.checked = (settings.backgroundMusic ?? settings.followMusic) !== fal
 backgroundTheme(element('theme-player'), musicToggle, element('music-hint'));
 const view = createMachineScene(viewHost);
 let selection = validNumbers(settings.selection, MAIN_COUNT) ? settings.selection : [];
-let history = Array.isArray(settings.history)
-  ? settings.history.filter(row => row && Number.isFinite(row.time)
-    && Math.abs(row.time) <= 8.64e15 && validNumbers(row.numbers, DRAW_COUNT)).slice(0, historyLimit)
-  : [];
-let draft = [];
+function readHistory(data) {
+  return Array.isArray(data.history)
+    ? data.history.filter(row => row && Number.isFinite(row.time)
+      && Math.abs(row.time) <= 8.64e15 && validNumbers(row.numbers, DRAW_COUNT)).slice(0, historyLimit)
+    : [];
+}
+let history = readHistory(settings);
+
 let effects;
 let soundEnabled = settings.soundEnabled !== false;
 
-function persist() {
+// Merge just the changed field so lighting and audio toggles never restore an old ticket or draw.
+function persist(changes) {
   try {
-    window.localStorage.setItem(storageKey, JSON.stringify({
-      selection, history, soundEnabled, backgroundMusic: musicToggle.checked,
-    }));
+    window.localStorage.setItem(storageKey, JSON.stringify({ ...loadSettings(), ...changes }));
   } catch {
-    // Storage may be unavailable. The current session keeps its results in memory.
+    // The current session can still run without storage.
   }
+}
+
+function setLook(look) {
+  document.documentElement.dataset.look = look;
+  view.setLook(look);
+  for (const button of document.querySelectorAll('button[data-look]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.look === look));
+  }
+}
+setLook(settings.look === 'studio' ? 'studio' : 'night');
+for (const button of document.querySelectorAll('button[data-look]')) {
+  button.addEventListener('click', () => {
+    setLook(button.dataset.look);
+    persist({look: button.dataset.look});
+    drawUntil = performance.now() + 600;
+  });
 }
 
 let machine = new DrawMachine();
@@ -81,40 +102,75 @@ function styleBall(ball, number, { extra = false, placeholder = '·' } = {}) {
 }
 
 function renderResults() {
-  const numbers = resultOrder(machine.drawn);
+  const numbers = showOriginal ? machine.drawn : resultOrder(machine.drawn);
+  orderButton.hidden = numbers.length !== DRAW_COUNT;
+  orderButton.lastElementChild.textContent = showOriginal ? '由細到大' : '出珠次序';
   const balls = Array.from({ length: DRAW_COUNT }, (_, index) => numberBall(numbers[index], {
     extra: index === MAIN_COUNT,
     placeholder: index === MAIN_COUNT ? '特' : String(index + 1),
   }));
   resultBalls.replaceChildren(...balls);
+  if (machine.state === 'running' && numbers.length) balls[numbers.length - 1].classList.add('arrival');
   element('result-count').textContent = `${machine.drawn.length} / ${DRAW_COUNT}`;
   const latest = machine.drawn.at(-1);
   element('current-ball').hidden = latest === undefined;
   if (latest !== undefined) {
     const extra = machine.drawn.length === DRAW_COUNT;
     styleBall(element('current-number'), latest, { extra });
+    element('current-ball').classList.toggle('special', extra);
     element('current-caption').textContent = extra ? '特別號碼' : `第 ${machine.drawn.length} 粒攪出號碼`;
   }
   renderMatch();
 }
 
+orderButton.addEventListener('click', () => {
+  showOriginal = !showOriginal;
+  element('result-note').textContent = showOriginal ? '按出珠次序顯示。' : displayStates.complete[1];
+  renderResults();
+});
+
 function renderMatch() {
   const match = matchEntry(selection, machine.drawn);
   const note = element('match-note');
+  const isTrial = machine.state === 'complete' && selection.join() !== roundEntry.join();
+  const hits = machine.drawn.filter(number => selection.includes(number));
   note.dataset.matched = String(Boolean(match?.prize));
+  for (const group of [resultBalls, selectionBalls]) {
+    for (const ball of group.children) {
+      ball.classList.toggle('hit', hits.includes(Number(ball.textContent)) && !ball.classList.contains('empty'));
+    }
+  }
   if (match) {
     const extra = match.extra ? ' · 中特別號碼' : '';
-    note.textContent = `${match.prize ?? '未中獎'} · 中 ${match.main} 個攪出號碼${extra}`;
+    note.textContent = (isTrial ? '試算 · ' : '') + `${match.prize ?? '未中獎'} · 中 ${match.main} 個攪出號碼${extra}`;
+  } else if (selection.length === MAIN_COUNT) {
+    note.textContent = hits.length ? `暫時中咗 ${hits.length} 個號碼。` : '已揀 6 個號碼，等候開獎。';
   } else if (selection.length) {
-    note.textContent = '已揀 6 個號碼，等候開獎。';
+    note.textContent = `仲差 ${MAIN_COUNT - selection.length} 個號碼，揀齊或清除就可以攪珠。`;
   } else {
     note.textContent = '揀 6 個號碼，開獎後即時對獎。';
   }
 }
 
+function updateControls() {
+  const running = machine.state === 'running';
+  const partial = selection.length > 0 && selection.length < MAIN_COUNT;
+  element('draw-label').textContent = partial ? '未揀齊號碼' : running
+    ? '攪珠進行中' : machine.state === 'idle' ? '開始攪珠' : '再攪一輪';
+  drawButton.disabled = running || partial;
+  quickButton.disabled = partial || (running && fast);
+  pickButtons.forEach((button, index) => {
+    const selected = selection.includes(BALL_NUMBERS[index]);
+    button.setAttribute('aria-pressed', String(selected));
+    button.disabled = running || (!selected && selection.length === MAIN_COUNT);
+  });
+  element('pick-count').textContent = `${selection.length} / ${MAIN_COUNT}`;
+  element('clear-pick').disabled = running || selection.length === 0;
+  element('auto-pick').disabled = running;
+}
 function renderSelection() {
   selectionBalls.replaceChildren(...Array.from({ length: MAIN_COUNT }, (_, index) => numberBall(selection[index])));
-  element('open-picks').firstChild.textContent = selection.length ? '編輯選號 ' : '選擇號碼 ';
+  updateControls();
   renderMatch();
 }
 
@@ -165,15 +221,15 @@ function renderState() {
   const [label, note] = displayStates[mode];
   state.lastElementChild.textContent = label;
   element('result-note').textContent = note;
-  element('draw-label').textContent = running ? '攪珠進行中' : machine.state === 'idle' ? '開始攪珠' : '再攪一輪';
   element('quick-label').textContent = running && !fast ? '加速完成' : '快抽';
-  drawButton.disabled = running;
-  quickButton.disabled = running && fast;
+  updateControls();
 }
 
 function closeRound() {
-  history = [{ time: Date.now(), numbers: [...machine.drawn] }, ...history].slice(0, historyLimit);
-  persist();
+  const latest = loadSettings();
+  const saved = Array.isArray(latest.history) ? readHistory(latest) : history;
+  history = [{ time: Date.now(), numbers: [...machine.drawn] }, ...saved].slice(0, historyLimit);
+  persist({history});
   renderHistory();
   const main = resultOrder(machine.drawn).slice(0, MAIN_COUNT).map(formatNumber).join('、');
   element('announcement').textContent = `開獎完成。攪出號碼 ${main}。特別號碼 ${formatNumber(machine.drawn[MAIN_COUNT])}。`;
@@ -181,6 +237,7 @@ function closeRound() {
 
 function resetMachine() {
   machine = new DrawMachine();
+  showOriginal = false;
   effects?.silence(machine);
   accumulator = 0;
   fast = false;
@@ -200,6 +257,7 @@ function startDraw(accelerate) {
     fast = accelerate;
     accumulator = 0;
     lastFrame = performance.now();
+    roundEntry = [...selection];
     machine.start();
   }
   renderState();
@@ -259,45 +317,26 @@ const pickButtons = BALL_NUMBERS.map(number => {
   button.textContent = formatNumber(number);
   button.className = `ball ${ballColor(number)}`;
   button.addEventListener('click', () => {
-    const index = draft.indexOf(number);
-    if (index >= 0) draft.splice(index, 1);
-    else if (draft.length < MAIN_COUNT) draft.push(number);
-    renderDraft();
+    const next = selection.includes(number)
+      ? selection.filter(n => n !== number)
+      : [...selection, number];
+    if (next.length <= MAIN_COUNT) setTicket(next);
   });
   return button;
 });
 element('number-grid').append(...pickButtons);
 
-function renderDraft() {
-  pickButtons.forEach((button, index) => {
-    const selected = draft.includes(BALL_NUMBERS[index]);
-    button.setAttribute('aria-pressed', String(selected));
-    button.disabled = !selected && draft.length === MAIN_COUNT;
-  });
-  element('pick-count').textContent = `${draft.length} / ${MAIN_COUNT}`;
-  element('clear-pick').disabled = draft.length === 0;
-  element('save-pick').disabled = draft.length !== 0 && draft.length !== MAIN_COUNT;
-}
-
-element('open-picks').addEventListener('click', () => {
-  draft = [...selection];
-  pickDialog.returnValue = '';
-  renderDraft();
-  pickDialog.showModal();
-});
-element('auto-pick').addEventListener('click', () => {
-  draft = autoPick();
-  renderDraft();
-});
-element('clear-pick').addEventListener('click', () => {
-  draft = [];
-  renderDraft();
-});
-pickDialog.addEventListener('close', () => {
-  if (pickDialog.returnValue !== 'save' || (draft.length && !validNumbers(draft, MAIN_COUNT))) return;
-  selection = [...draft].sort((left, right) => left - right);
-  persist();
+function setTicket(numbers) {
+  selection = numbers.sort((a, b) => a - b);
+  if (!selection.length || selection.length === MAIN_COUNT) persist({selection});
   renderSelection();
+}
+element('auto-pick').addEventListener('click', () => setTicket(autoPick()));
+element('clear-pick').addEventListener('click', () => setTicket([]));
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey) return;
+  history = readHistory(loadSettings());
+  renderHistory();
 });
 
 for (const division of PRIZE_DIVISIONS) {
@@ -313,6 +352,7 @@ const soundButton = element('sound');
 const Audio = window.AudioContext ?? window.webkitAudioContext;
 function soundLabel() {
   soundButton.setAttribute('aria-pressed', String(soundEnabled));
+  soundButton.title = soundEnabled ? '關閉機械聲效' : '開啟機械聲效';
   element('sound-label').textContent = soundEnabled ? '音效開' : '音效關';
 }
 function enableEffects() {
@@ -333,9 +373,32 @@ soundButton.addEventListener('click', () => {
   if (soundEnabled) enableEffects();
   else effects?.context.suspend().catch(() => {});
   soundLabel();
-  persist();
+  persist({soundEnabled});
 });
-musicToggle.addEventListener('change', persist);
+musicToggle.addEventListener('change', () => persist({backgroundMusic: musicToggle.checked}));
+
+const musicButton = element('music-button');
+const audioDeck = element('audio-deck');
+function setMusicPanel(open) {
+  audioDeck.hidden = !open;
+  musicButton.setAttribute('aria-expanded', String(open));
+  if (open) element('close-audio').focus({preventScroll:true});
+}
+musicButton.addEventListener('click', () => setMusicPanel(audioDeck.hidden));
+element('close-audio').addEventListener('click', () => {
+  setMusicPanel(false);
+  musicButton.focus({ preventScroll:true });
+});
+document.addEventListener('pointerdown', event => {
+  if (!audioDeck.hidden && !audioDeck.contains(event.target) && !musicButton.contains(event.target)) setMusicPanel(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !audioDeck.hidden) {
+    event.preventDefault();
+    element('close-audio').click();
+  }
+});
+
 document.addEventListener('visibilitychange', () => {
   lastFrame = performance.now();
   accumulator = 0;
@@ -404,6 +467,7 @@ viewHost.addEventListener('studio-navigate', () => {
 
 function enterStudio() {
   if (studioDialog.matches(':modal')) return;
+  setMusicPanel(false);
   display.lock();
   studioDialog.close();
   studioDialog.removeAttribute('role');
@@ -414,7 +478,7 @@ function enterStudio() {
   navigationMode(navMode);
   setConsole(false);
   navTools.hidden = false;
-  exploreButton.textContent = '離開現場';
+  exploreButton.lastElementChild.textContent = '離開現場';
   exploreButton.setAttribute('aria-expanded', 'true');
   help.hidden = false;
   exploreButton.focus({ preventScroll: true });
@@ -424,19 +488,19 @@ exploreButton.addEventListener('click', () => studioDialog.matches(':modal') ? l
 async function leaveStudio() {
   if (leavingStudio || !studioDialog.matches(':modal')) return;
   leavingStudio = true;
+  setMusicPanel(false);
   await display.exitNative();
   releaseStick();
   clearTimeout(helpTimer);
   navTools.hidden = true;
   stick.hidden = true;
   studioDialog.close();
-  studioDialog.setAttribute('role', 'region');
   studioDialog.removeAttribute('aria-describedby');
   studioDialog.show();
   view.setExplore(false);
   view.setView(lastPreset);
   for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === lastPreset));
-  exploreButton.textContent = '入現場';
+  exploreButton.lastElementChild.textContent = '入現場';
   exploreButton.setAttribute('aria-expanded', 'false');
   help.hidden = true;
   drawUntil = performance.now() + 750;
